@@ -18,6 +18,8 @@ import { ProgramAttendanceModule } from './program-attendance/program-attendance
 import { PublicModule } from './public/public.module';
 import { ProgramAdminModule } from './program-admin/program-admin.module';
 
+import { BookDistributionModule } from './book-distribution/book-distribution.module';
+
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
@@ -38,6 +40,7 @@ import { ProgramAdminModule } from './program-admin/program-admin.module';
     ContentPagesModule,
     PublicModule,
     ProgramAdminModule,
+    BookDistributionModule,
   ],
   controllers: [],
   providers: [],

@@ -85,6 +85,8 @@ model User {
   programAttendance       ProgramAttendance[]
   markedProgramAttendance ProgramAttendance[] @relation("ProgramAttendanceMarkedBy")
 
+  bookDistributionEntries BookDistributionEntry[]
+
   @@map("users")
 }
 
@@ -151,6 +153,8 @@ model Group {
   events  Event[]
   members GroupMember[]
   programBatches ProgramBatch[] @relation("ProgramBatchGroup")
+
+  bookDistributionEntries BookDistributionEntry[]
 
   @@unique([templeId, name])
   @@map("groups")
@@ -351,4 +355,53 @@ model ProgramAttendance {
   @@index([userId])
   @@index([markedByUserId])
   @@map("program_attendance")
+}
+
+
+model BookCampaign {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String   @db.VarChar(200)
+  startDate DateTime @map("start_date") @db.Date
+  endDate   DateTime @map("end_date") @db.Date
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  books     BookCatalogue[]
+  entries   BookDistributionEntry[]
+
+  @@map("book_campaigns")
+}
+
+model BookCatalogue {
+  id         String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campaignId String @map("campaign_id") @db.Uuid
+  title      String @db.VarChar(200)
+  language   String @default("English") @db.VarChar(80)
+  isActive   Boolean @default(true) @map("is_active")
+  campaign   BookCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  entries    BookDistributionEntry[]
+
+  @@unique([campaignId, title, language])
+  @@map("book_catalogue")
+}
+
+model BookDistributionEntry {
+  id         String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campaignId String @map("campaign_id") @db.Uuid
+  bookId     String @map("book_id") @db.Uuid
+  userId     String @map("user_id") @db.Uuid
+  groupId    String? @map("group_id") @db.Uuid
+  entryDate  DateTime @map("entry_date") @db.Date
+  quantity   Int
+  notes      String? @db.VarChar(500)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  campaign   BookCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  book       BookCatalogue @relation(fields: [bookId], references: [id], onDelete: Restrict)
+  user       User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group      Group? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+
+  @@unique([campaignId, userId, bookId, entryDate])
+  @@index([campaignId, groupId, entryDate])
+  @@index([userId])
+  @@map("book_distribution_entries")
 }
