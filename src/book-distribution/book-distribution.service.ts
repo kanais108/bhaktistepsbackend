@@ -102,7 +102,7 @@ export class BookDistributionService {
     const start = from ? this.date(from) : campaign.startDate, end = to ? this.date(to) : campaign.endDate;
     if (start > end || start < campaign.startDate || end > campaign.endDate) throw new BadRequestException('Select dates within the campaign');
     const where: Prisma.BookDistributionEntryWhereInput = { campaignId: id, entryDate: { gte: start, lte: end }, quantity: { gt: 0 }, ...(group ? { groupId: group } : {}) };
-    const entries = await this.db.bookDistributionEntry.findMany({ where, include: { ...entryInclude, user: { select: { id: true, fullName: true } } }, orderBy: [{ entryDate: 'asc' }, { id: 'asc' }], take: 10001 });
+    const entries = await this.db.bookDistributionEntry.findMany({ where, select: { id: true, userId: true, entryDate: true, quantity: true, ...entryInclude, user: { select: { id: true, fullName: true } } }, orderBy: [{ entryDate: 'asc' }, { id: 'asc' }], take: 10001 });
     if (entries.length > 10000) throw new BadRequestException('Report exceeds 10000 rows. Select a shorter date range.');
     return { entries, totalBooks: entries.reduce((n,e) => n + e.quantity, 0), participants: new Set(entries.map(e => e.userId)).size };
   }

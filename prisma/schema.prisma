@@ -400,8 +400,8 @@ model BookDistributionEntry {
   user       User @relation(fields: [userId], references: [id], onDelete: Cascade)
   group      Group? @relation(fields: [groupId], references: [id], onDelete: SetNull)
 
-  @@unique([campaignId, userId, bookId, entryDate])
-  @@index([campaignId, groupId, entryDate])
+  @@unique([campaignId, userId, bookId, entryDate], map: "book_entries_campaign_user_book_day_key")
+  @@index([campaignId, groupId, entryDate], map: "book_entries_campaign_group_day_idx")
   @@index([userId])
   @@map("book_distribution_entries")
 }

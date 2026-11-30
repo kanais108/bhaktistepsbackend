@@ -1,3 +1,4 @@
+BEGIN;
 -- Additive migration; existing attendance and group tables are unchanged.
 CREATE TABLE "book_campaigns" (
  "id" UUID NOT NULL DEFAULT gen_random_uuid(), "name" VARCHAR(200) NOT NULL,
@@ -24,8 +25,8 @@ CREATE TABLE "book_distribution_entries" (
  CONSTRAINT "book_distribution_entries_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE,
  CONSTRAINT "book_distribution_entries_group_id_fkey" FOREIGN KEY ("group_id") REFERENCES "groups"("id") ON DELETE SET NULL ON UPDATE CASCADE
 );
-CREATE UNIQUE INDEX "book_distribution_entries_campaign_id_user_id_book_id_entry_date_key" ON "book_distribution_entries"("campaign_id","user_id","book_id","entry_date");
-CREATE INDEX "book_distribution_entries_campaign_id_group_id_entry_date_idx" ON "book_distribution_entries"("campaign_id","group_id","entry_date");
+CREATE UNIQUE INDEX "book_entries_campaign_user_book_day_key" ON "book_distribution_entries"("campaign_id","user_id","book_id","entry_date");
+CREATE INDEX "book_entries_campaign_group_day_idx" ON "book_distribution_entries"("campaign_id","group_id","entry_date");
 CREATE INDEX "book_distribution_entries_user_id_idx" ON "book_distribution_entries"("user_id");
 -- New tables are not exposed through Supabase anonymous/authenticated roles.
 ALTER TABLE "book_campaigns" ENABLE ROW LEVEL SECURITY;
@@ -38,3 +39,5 @@ INSERT INTO "book_catalogue" ("campaign_id","title","language") VALUES
  ('dec20260-0000-4000-8000-000000000001'::uuid,'Srimad Bhagavatam (individual volume)','English'),
  ('dec20260-0000-4000-8000-000000000001'::uuid,'Science of Self-Realization','English'),
  ('dec20260-0000-4000-8000-000000000001'::uuid,'Other books','English');
+
+COMMIT;
