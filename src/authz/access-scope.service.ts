@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -82,6 +82,22 @@ export class AccessScopeService {
     }
 
     return [currentUser.id];
+  }
+
+  /**
+   * Congregation-wide READ access for active Circle Leaders. Do not use
+   * this method for mutations: the existing management scope is unchanged.
+   */
+  async getReadableScope(currentUserId: string) {
+    const currentUser = await this.getUserOrThrow(currentUserId);
+    if (!currentUser.isActive) {
+      throw new ForbiddenException('Active account required');
+    }
+    if (currentUser.role === UserRole.CIRCLE_LEADER ||
+        currentUser.role === UserRole.SUPER_ADMIN) {
+      return { currentUser, accessibleUserIds: null, treeId: currentUser.treeId };
+    }
+    return this.getScopedUserIdsAndTree(currentUserId);
   }
 
   async getScopedUserIdsAndTree(currentUserId: string) {

@@ -47,7 +47,7 @@ export class UsersService {
 
   async findAllScoped(viewerUserId: string, search?: string) {
     const { accessibleUserIds } =
-      await this.accessScopeService.getScopedUserIdsAndTree(viewerUserId);
+      await this.accessScopeService.getReadableScope(viewerUserId);
 
     const trimmedSearch = search?.trim();
 

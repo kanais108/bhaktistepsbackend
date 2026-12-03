@@ -125,7 +125,7 @@ export class AttendanceService {
 
   async findAllScoped(viewerUserId: string) {
     const { accessibleUserIds, currentUser } =
-      await this.accessScopeService.getScopedUserIdsAndTree(viewerUserId);
+      await this.accessScopeService.getReadableScope(viewerUserId);
 
     const where: Prisma.AttendanceWhereInput = {};
 

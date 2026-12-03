@@ -19,4 +19,4 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npm test -- --runInBand book-distribution.service.spec.ts
+      - run: npm test -- --runInBand book-distribution.service.spec.ts access-scope.service.spec.ts sadhana-report-auth.spec.ts program-attendance-scope.spec.ts
