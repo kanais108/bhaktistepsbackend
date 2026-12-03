@@ -18,7 +18,7 @@ export class ProgramAttendanceService {
     const viewer = await this.getActiveUserOrThrow(viewerUserId);
 
     const where: Prisma.ProgramBatchWhereInput =
-      viewer.role === UserRole.SUPER_ADMIN
+      (viewer.role === UserRole.SUPER_ADMIN || viewer.role === UserRole.CIRCLE_LEADER)
         ? {
             isActive: true,
           }
@@ -67,7 +67,7 @@ export class ProgramAttendanceService {
   }
 
   async getBatchMembers(viewerUserId: string, batchId: string) {
-    await this.assertCanAccessBatch(viewerUserId, batchId);
+    await this.assertCanAccessBatch(viewerUserId, batchId, true);
 
     const members = await this.prisma.programMember.findMany({
       where: {
@@ -102,7 +102,7 @@ export class ProgramAttendanceService {
   }
 
   async getBatchSessions(viewerUserId: string, batchId: string) {
-    await this.assertCanAccessBatch(viewerUserId, batchId);
+    await this.assertCanAccessBatch(viewerUserId, batchId, true);
 
     return this.prisma.programSession.findMany({
       where: { batchId },
@@ -154,7 +154,7 @@ export class ProgramAttendanceService {
 
   async getSessionAttendance(viewerUserId: string, sessionId: string) {
     const session = await this.getSessionOrThrow(sessionId);
-    await this.assertCanAccessBatch(viewerUserId, session.batchId);
+    await this.assertCanAccessBatch(viewerUserId, session.batchId, true);
 
     return this.prisma.programAttendance.findMany({
       where: { sessionId },
@@ -268,7 +268,7 @@ export class ProgramAttendanceService {
     return session;
   }
 
-  private async assertCanAccessBatch(viewerUserId: string, batchId: string) {
+  private async assertCanAccessBatch(viewerUserId: string, batchId: string, readOnly = false) {
     const viewer = await this.getActiveUserOrThrow(viewerUserId);
 
     const batch = await this.prisma.programBatch.findUnique({
@@ -282,7 +282,8 @@ export class ProgramAttendanceService {
       throw new NotFoundException('Program batch not found');
     }
 
-    if (viewer.role === UserRole.SUPER_ADMIN) {
+    if (viewer.role === UserRole.SUPER_ADMIN ||
+        (readOnly && viewer.role === UserRole.CIRCLE_LEADER)) {
       return batch;
     }
 

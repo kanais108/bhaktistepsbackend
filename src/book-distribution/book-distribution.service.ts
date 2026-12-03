@@ -40,7 +40,7 @@ export class BookDistributionService {
   }
   async campaigns(userId: string) {
     const user = await this.actor(userId);
-    return this.db.bookCampaign.findMany({ where: user.role === UserRole.SUPER_ADMIN ? {} : { isActive: true }, orderBy: { startDate: 'desc' } });
+    return this.db.bookCampaign.findMany({ where: (user.role === UserRole.SUPER_ADMIN || user.role === UserRole.CIRCLE_LEADER) ? {} : { isActive: true }, orderBy: { startDate: 'desc' } });
   }
   async createCampaign(userId: string, body: Input) {
     await this.admin(userId);
@@ -60,7 +60,7 @@ export class BookDistributionService {
       { members: { some: { userId } } },
       { programBatches: { some: { isActive: true, leaderId: userId } } }
     ] }, select: groupSelect, orderBy: { name: 'asc' } });
-    if (role === UserRole.SUPER_ADMIN) return { ownGroups, reportGroups: await this.db.group.findMany({ select: groupSelect, orderBy: { name: 'asc' } }), canReportAll: true };
+    if (role === UserRole.SUPER_ADMIN || role === UserRole.CIRCLE_LEADER) return { ownGroups, reportGroups: await this.db.group.findMany({ select: groupSelect, orderBy: { name: 'asc' } }), canReportAll: true };
     if (role === UserRole.DEVOTEE) return { ownGroups, reportGroups: [], canReportAll: false };
     const leaderIds = await this.scope.getAccessibleUserIds(userId) ?? [userId];
     const reportGroups = await this.db.group.findMany({ where: { programBatches: { some: { leaderId: { in: leaderIds } } } }, select: groupSelect, orderBy: { name: 'asc' } });
@@ -68,13 +68,13 @@ export class BookDistributionService {
   }
   async overview(userId: string, id: string) {
     const user = await this.actor(userId), campaign = await this.campaign(id);
-    if (!campaign.isActive && user.role !== UserRole.SUPER_ADMIN) throw new NotFoundException('Campaign not available');
+    if (!campaign.isActive && user.role !== UserRole.SUPER_ADMIN && user.role !== UserRole.CIRCLE_LEADER) throw new NotFoundException('Campaign not available');
     const [books, entries, access] = await Promise.all([
       this.db.bookCatalogue.findMany({ where: { campaignId: id, isActive: true }, orderBy: [{ title: 'asc' }, { language: 'asc' }] }),
       this.db.bookDistributionEntry.findMany({ where: { campaignId: id, userId }, include: entryInclude, orderBy: { entryDate: 'desc' } }),
       this.groupAccess(userId, user.role),
     ]);
-    return { campaign, books, entries, totalBooks: entries.reduce((n, e) => n + e.quantity, 0), ...access };
+    return { campaign, books, entries, totalBooks: entries.reduce((n, e) => n + e.quantity, 0), ...access, canManageCampaigns: user.role === UserRole.SUPER_ADMIN };
   }
   async save(userId: string, id: string, body: Input) {
     const user = await this.actor(userId), campaign = await this.campaign(id);

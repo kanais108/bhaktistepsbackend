@@ -564,7 +564,7 @@ export class SadhanaService {
       return [requester.id];
     }
 
-    if (requester.role === UserRole.SUPER_ADMIN) {
+    if (requester.role === UserRole.SUPER_ADMIN || requester.role === UserRole.CIRCLE_LEADER) {
       if (input.memberUserId) {
         return [input.memberUserId];
       }

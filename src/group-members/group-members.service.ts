@@ -66,7 +66,7 @@ export class GroupMembersService {
 
   async getMembers(groupId: string, viewerUserId: string) {
     const { accessibleUserIds } =
-      await this.accessScopeService.getScopedUserIdsAndTree(viewerUserId);
+      await this.accessScopeService.getReadableScope(viewerUserId);
 
     const group = await this.prisma.group.findUnique({
       where: { id: groupId },

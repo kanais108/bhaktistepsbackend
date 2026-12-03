@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, UserRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AccessScopeService } from '../authz/access-scope.service';
 
@@ -12,7 +12,7 @@ export class AdminService {
 
   async getDashboard(viewerUserId: string) {
     const { accessibleUserIds, currentUser } =
-      await this.accessScopeService.getScopedUserIdsAndTree(viewerUserId);
+      await this.accessScopeService.getReadableScope(viewerUserId);
 
     const usersWhere: Prisma.UserWhereInput =
       accessibleUserIds === null
@@ -103,7 +103,8 @@ export class AdminService {
         viewerUserId,
         role: currentUser.role,
         treeId: currentUser.treeId,
-        isSuperAdmin: accessibleUserIds === null,
+        isSuperAdmin: currentUser.role === UserRole.SUPER_ADMIN,
+        canViewAll: accessibleUserIds === null,
       },
       summary: {
         totalUsers,

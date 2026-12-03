@@ -3,6 +3,9 @@ import {
   Body,
   Controller,
   Get,
+  ForbiddenException,
+  Req,
+  UseGuards,
   Param,
   Patch,
   Post,
@@ -10,6 +13,9 @@ import {
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+
+type AuthenticatedRequest = { user: { userId: string } };
 
 import { SadhanaService } from './sadhana.service';
 import { CreateSadhanaDto } from './dto/create-sadhana.dto';
@@ -121,14 +127,17 @@ export class SadhanaController {
     });
   }
 
+  @UseGuards(JwtAuthGuard)
   @Get('members/report/export')
   async exportMembersSadhanaReport(
+    @Req() req: AuthenticatedRequest,
     @Query('facilitatorUserId') facilitatorUserId: string,
     @Query('memberUserId') memberUserId: string | undefined,
     @Query('fromDate') fromDate: string | undefined,
     @Query('toDate') toDate: string | undefined,
     @Res() response: Response,
   ) {
+    this.assertAuthenticatedFacilitator(req, facilitatorUserId);
     this.validateUuid(facilitatorUserId, 'facilitatorUserId');
 
     if (memberUserId) {
@@ -146,8 +155,10 @@ export class SadhanaController {
     this.sendExcelResponse(response, file.filename, file.buffer);
   }
 
+  @UseGuards(JwtAuthGuard)
   @Post('members/report/email')
   async emailMembersSadhanaReport(
+    @Req() req: AuthenticatedRequest,
     @Body()
     body: {
       facilitatorUserId?: string;
@@ -157,6 +168,7 @@ export class SadhanaController {
       email?: string;
     },
   ) {
+    this.assertAuthenticatedFacilitator(req, body.facilitatorUserId);
     this.validateUuid(body.facilitatorUserId ?? '', 'facilitatorUserId');
 
     if (body.memberUserId) {
@@ -175,13 +187,16 @@ export class SadhanaController {
     });
   }
 
+  @UseGuards(JwtAuthGuard)
   @Get('members/history')
   async getMemberSadhanaHistory(
+    @Req() req: AuthenticatedRequest,
     @Query('facilitatorUserId') facilitatorUserId: string,
     @Query('memberUserId') memberUserId: string,
     @Query('fromDate') fromDate?: string,
     @Query('toDate') toDate?: string,
   ) {
+    this.assertAuthenticatedFacilitator(req, facilitatorUserId);
     this.validateUuid(facilitatorUserId, 'facilitatorUserId');
     this.validateUuid(memberUserId, 'memberUserId');
 
@@ -198,6 +213,12 @@ export class SadhanaController {
     this.validateUuid(id, 'id');
 
     return this.sadhanaService.update(id, updateSadhanaDto);
+  }
+
+  private assertAuthenticatedFacilitator(req: AuthenticatedRequest, facilitatorUserId?: string) {
+    if (!req.user?.userId || req.user.userId !== facilitatorUserId) {
+      throw new ForbiddenException('Facilitator must match the authenticated user');
+    }
   }
 
   private sendExcelResponse(

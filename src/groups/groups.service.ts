@@ -33,7 +33,7 @@ export class GroupsService {
 
   async findAllScoped(viewerUserId: string): Promise<Group[]> {
     const { accessibleUserIds } =
-      await this.accessScopeService.getScopedUserIdsAndTree(viewerUserId);
+      await this.accessScopeService.getReadableScope(viewerUserId);
 
     if (accessibleUserIds === null) {
       return this.prisma.group.findMany({

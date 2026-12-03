@@ -69,7 +69,7 @@ export class EventsService {
 
   async findAllScoped(viewerUserId: string) {
     const { accessibleUserIds, currentUser } =
-      await this.accessScopeService.getScopedUserIdsAndTree(viewerUserId);
+      await this.accessScopeService.getReadableScope(viewerUserId);
 
     const where: Prisma.EventWhereInput = {
       isActive: true,

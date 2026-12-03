@@ -52,6 +52,14 @@ describe('BookDistributionService', () => {
     expect(r.totalBooks).toBe(5);
     expect(db.bookDistributionEntry.findMany.mock.calls[0][0].where.groupId).toBe(groupId);
   });
+  it('allows Circle Leaders congregation-wide reports without campaign administration', async () => {
+    db.user.findUnique.mockResolvedValue({ id: userId, isActive: true, role: UserRole.CIRCLE_LEADER });
+    const report = await service.report(userId, campaignId, undefined);
+    expect(report.totalBooks).toBe(5);
+    expect(db.bookDistributionEntry.findMany.mock.calls[0][0].where.groupId).toBeUndefined();
+    await expect(service.createCampaign(userId, {})).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.addBook(userId, campaignId, {title: 'Book'})).rejects.toBeInstanceOf(ForbiddenException);
+  });
   it('checks the current database role rather than trusting token role', async () => {
     db.user.findUnique.mockResolvedValue({ id: userId, isActive: false, role: UserRole.SUPER_ADMIN });
     await expect(service.campaigns(userId)).rejects.toBeInstanceOf(ForbiddenException);
