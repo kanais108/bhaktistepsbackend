@@ -20,6 +20,8 @@ import { ProgramAdminModule } from './program-admin/program-admin.module';
 
 import { BookDistributionModule } from './book-distribution/book-distribution.module';
 
+import { LibraryModule } from './library/library.module';
+
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
@@ -41,6 +43,7 @@ import { BookDistributionModule } from './book-distribution/book-distribution.mo
     PublicModule,
     ProgramAdminModule,
     BookDistributionModule,
+    LibraryModule,
   ],
   controllers: [],
   providers: [],

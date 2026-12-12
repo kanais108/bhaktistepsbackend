@@ -12,6 +12,10 @@ import { Resend } from 'resend';
 
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateSadhanaDto } from './dto/create-sadhana.dto';
+import { checkedInt, dateKey } from '../library/library.service';
+import { catalogue } from '../library/catalogue';
+import { devotionalMemberIds } from '../authz/devotional-member-scope';
+import { appendMonthlyTracker } from './monthly-tracker';
 
 type SadhanaReportScope = 'me' | 'members';
 
@@ -46,6 +50,8 @@ export class SadhanaService {
   constructor(private readonly prisma: PrismaService) {}
 
   async create(createSadhanaDto: CreateSadhanaDto) {
+    await this.assertActive(createSadhanaDto.userId);
+    this.validateEnhanced(createSadhanaDto);
     try {
       return await this.prisma.sadhana.create({
         data: this.toSadhanaData(createSadhanaDto),
@@ -59,6 +65,11 @@ export class SadhanaService {
   }
 
   async update(id: string, updateSadhanaDto: CreateSadhanaDto) {
+    await this.assertActive(updateSadhanaDto.userId);
+    const existing = await this.prisma.sadhana.findUnique({where:{id}});
+    if (!existing || existing.userId !== updateSadhanaDto.userId) throw new NotFoundException('Sadhana entry not found');
+    if (this.dateKey(existing.entryDate) !== updateSadhanaDto.entryDate) throw new BadRequestException('Select the correct entry date');
+    this.validateEnhanced(updateSadhanaDto,existing);
     try {
       return await this.prisma.sadhana.update({
         where: { id },
@@ -72,13 +83,61 @@ export class SadhanaService {
     }
   }
 
-  async findAll() {
-    return this.prisma.sadhana.findMany({
-      orderBy: { entryDate: 'desc' },
-      include: {
-        user: true,
-      },
-    });
+  async assertActive(userId:string) {
+    const user = await this.prisma.user.findUnique({where:{id:userId},select:{id:true,isActive:true,role:true}});
+    if (!user?.isActive) throw new ForbiddenException('Active account required');
+    return user;
+  }
+  async findAll(userId:string) {
+    const actor=await this.assertActive(userId);
+    if (actor.role!=='SUPER_ADMIN'&&actor.role!=='CIRCLE_LEADER') throw new ForbiddenException('Use your own history');
+    return this.attachReading(await this.prisma.sadhana.findMany({orderBy:{entryDate:'desc'},include:{user:true},take:5000}));
+  }
+
+  private validateEnhanced(dto:CreateSadhanaDto,existing?:{japaRounds:number;japaBefore6:number|null;japaBy10:number|null}) {
+    dateKey(dto.entryDate);
+    const total=checkedInt(dto.japaRounds??existing?.japaRounds??0,0,64,'Total rounds');
+    const before=dto.japaBefore6===undefined?existing?.japaBefore6:dto.japaBefore6;
+    const by10=dto.japaBy10===undefined?existing?.japaBy10:dto.japaBy10;
+    if(before!=null)checkedInt(before,0,total,'Rounds before 6 AM');
+    if(by10!=null)checkedInt(by10,0,total,'Rounds by 10 AM');
+    if(before!=null&&by10!=null&&before>by10)throw new BadRequestException('Morning checkpoints must be cumulative');
+    if(dto.japaTarget!=null)checkedInt(dto.japaTarget,1,64,'Daily target');
+    for(const key of ['hearingPrabhupadaMinutes','hearingGuruMinutes','hearingOtherMinutes','readingMinutes','serviceMinutes'] as const)
+      if(dto[key]!=null)checkedInt(dto[key],0,1440,key);
+    for(const key of ['homeArati','preaching','mentorMeeting','festivalFeast','morning430','morning700','humilityService'] as const)
+      if(dto[key]!=null&&typeof dto[key]!=='boolean')throw new BadRequestException('Invalid '+key);
+    if(dto.serviceCategory!=null&&(!['Temple service','Preaching','Book distribution','Deity service','Congregational service','Other service'].includes(dto.serviceCategory)))throw new BadRequestException('Invalid service category');
+    for(const time of [dto.sleptAt,dto.wokeUpAt]) if(time!=null&&!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(time))throw new BadRequestException('Use HH:mm time');
+  }
+
+  async libraryMinutes(userId:string,day:string) {
+    const result=await this.prisma.libraryReading.aggregate({where:{userId,entryDate:dateKey(day)},_sum:{minutes:true}});
+    return result._sum.minutes??0;
+  }
+
+  private async attachReading<T extends {userId:string;entryDate:Date;readingMinutes:number}>(entries:T[]) {
+    if(!entries.length)return [];
+    const days=entries.map(e=>e.entryDate.getTime());
+    const logs=await this.prisma.libraryReading.groupBy({by:['userId','entryDate'],where:{userId:{in:[...new Set(entries.map(e=>e.userId))]},entryDate:{gte:new Date(Math.min(...days)),lte:new Date(Math.max(...days))}},_sum:{minutes:true}});
+    const sums=new Map(logs.map(l=>[l.userId+':'+this.dateKey(l.entryDate),l._sum.minutes??0]));
+    return entries.map(e=>{const libraryReadingMinutes=sums.get(e.userId+':'+this.dateKey(e.entryDate))??0;return {...e,libraryReadingMinutes,totalReadingMinutes:e.readingMinutes+libraryReadingMinutes};});
+  }
+
+  async goals(userId:string,day:string) {
+    await this.assertActive(userId);
+    const end=dateKey(day), week=new Date(end), fortnight=new Date(end),month=new Date(end);
+    week.setUTCDate(week.getUTCDate()-((week.getUTCDay()+6)%7));
+    // A rolling 14-day window is explicit and avoids inventing a local programme schedule.
+    fortnight.setUTCDate(fortnight.getUTCDate()-13);
+    month.setUTCDate(1);
+    const from=new Date(Math.min(week.getTime(),fortnight.getTime(),month.getTime()));
+    const rows=await this.prisma.sadhana.findMany({where:{userId,entryDate:{gte:from,lte:end}}});
+    const w=rows.filter(r=>r.entryDate>=week),f=rows.filter(r=>r.entryDate>=fortnight),m=rows.filter(r=>r.entryDate>=month);
+    return {day,weekFrom:this.dateKey(week),fortnightFrom:this.dateKey(fortnight),monthFrom:this.dateKey(month),
+      serviceMinutes:w.reduce((n,r)=>n+r.serviceMinutes,0),festivalFeast:w.some(r=>r.festivalFeast===true),
+      preaching:f.some(r=>r.preaching===true),mentorMeeting:f.some(r=>r.mentorMeeting===true),
+      morning430:m.some(r=>r.morning430===true),morning700:m.some(r=>r.morning700===true),humilityService:m.some(r=>r.humilityService===true)};
   }
 
   async isSadhanaDoneToday(
@@ -92,7 +151,7 @@ export class SadhanaService {
   async getTodaySadhanaEntry(userId: string, entryDate?: string) {
     const { startOfDay, endOfDay } = this.dateRange(entryDate);
 
-    return this.prisma.sadhana.findFirst({
+    const entry = await this.prisma.sadhana.findFirst({
       where: {
         userId,
         entryDate: {
@@ -104,6 +163,7 @@ export class SadhanaService {
         entryDate: 'desc',
       },
     });
+    return entry ? (await this.attachReading([entry]))[0] : null;
   }
 
   private dateRange(entryDate?: string) {
@@ -136,11 +196,11 @@ export class SadhanaService {
   }
 
   async getSadhanaHistory(userId: string) {
-    return this.prisma.sadhana.findMany({
+    return this.attachReading(await this.prisma.sadhana.findMany({
       where: { userId },
       orderBy: { entryDate: 'desc' },
       take: 30,
-    });
+    }));
   }
 
   async getMemberSadhanaHistory(input: MemberSadhanaHistoryInput) {
@@ -163,7 +223,7 @@ export class SadhanaService {
       );
     }
 
-    const entries = await this.prisma.sadhana.findMany({
+    const rawEntries = await this.prisma.sadhana.findMany({
       where: {
         userId: input.memberUserId,
         entryDate: {
@@ -186,15 +246,14 @@ export class SadhanaService {
       },
     });
 
+    const entries = await this.attachReading(rawEntries);
     const totalEntries = entries.length;
     const totalJapaRounds = entries.reduce(
       (sum, entry) => sum + entry.japaRounds,
       0,
     );
-    const totalReadingMinutes = entries.reduce(
-      (sum, entry) => sum + entry.readingMinutes,
-      0,
-    );
+    const allReading=await this.prisma.libraryReading.aggregate({where:{userId:input.memberUserId,entryDate:{gte:fromDate,lte:toDate}},_sum:{minutes:true}});
+    const totalReadingMinutes=entries.reduce((sum,entry)=>sum+entry.readingMinutes,0)+(allReading._sum.minutes??0);
     const totalServiceMinutes = entries.reduce(
       (sum, entry) => sum + entry.serviceMinutes,
       0,
@@ -224,6 +283,22 @@ export class SadhanaService {
         userId: entry.userId,
         entryDate: this.dateKey(entry.entryDate),
         japaRounds: entry.japaRounds,
+        japaBefore6: entry.japaBefore6,
+        japaBy10: entry.japaBy10,
+        japaTarget: entry.japaTarget,
+        hearingPrabhupadaMinutes: entry.hearingPrabhupadaMinutes,
+        hearingGuruMinutes: entry.hearingGuruMinutes,
+        hearingOtherMinutes: entry.hearingOtherMinutes,
+        homeArati: entry.homeArati,
+        preaching: entry.preaching,
+        mentorMeeting: entry.mentorMeeting,
+        festivalFeast: entry.festivalFeast,
+        morning430: entry.morning430,
+        morning700: entry.morning700,
+        humilityService: entry.humilityService,
+        serviceCategory: entry.serviceCategory,
+        libraryReadingMinutes: entry.libraryReadingMinutes,
+        totalReadingMinutes: entry.totalReadingMinutes,
         mangalaArati: entry.mangalaArati,
         tulasiPuja: entry.tulasiPuja,
         guruPuja: entry.guruPuja,
@@ -296,7 +371,7 @@ export class SadhanaService {
 
     const accessibleUserIds = await this.resolveReportUserIds(input);
 
-    const entries = await this.prisma.sadhana.findMany({
+    const rawEntries = await this.prisma.sadhana.findMany({
       where: {
         userId: {
           in: accessibleUserIds,
@@ -319,6 +394,7 @@ export class SadhanaService {
       },
     });
 
+    const entries = await this.attachReading(rawEntries);
     const isMyReport = input.scope === 'me';
 
     const workbook = new ExcelJS.Workbook();
@@ -332,6 +408,22 @@ export class SadhanaService {
       ? [
           { header: 'Date', key: 'date', width: 16 },
           { header: 'Japa Rounds', key: 'japaRounds', width: 14 },
+          { header: 'Before 6 AM', key: 'japaBefore6', width: 19 },
+          { header: 'By 10 AM', key: 'japaBy10', width: 19 },
+          { header: 'Japa target', key: 'japaTarget', width: 19 },
+          { header: 'Prabhupada hearing min', key: 'hearingPrabhupadaMinutes', width: 19 },
+          { header: 'Guru hearing min', key: 'hearingGuruMinutes', width: 19 },
+          { header: 'Other hearing min', key: 'hearingOtherMinutes', width: 19 },
+          { header: 'Home arati', key: 'homeArati', width: 19 },
+          { header: 'Preaching', key: 'preaching', width: 19 },
+          { header: 'Mentee meeting', key: 'mentorMeeting', width: 19 },
+          { header: 'Festival / Sunday feast', key: 'festivalFeast', width: 19 },
+          { header: 'Morning 4:30', key: 'morning430', width: 19 },
+          { header: 'Morning 7:00', key: 'morning700', width: 19 },
+          { header: 'Humility service', key: 'humilityService', width: 19 },
+          { header: 'Service category', key: 'serviceCategory', width: 19 },
+          { header: 'Library reading min', key: 'libraryReadingMinutes', width: 20 },
+          { header: 'Combined reading min', key: 'totalReadingMinutes', width: 20 },
           { header: 'Mangala Arati', key: 'mangalaArati', width: 16 },
           { header: 'Tulasi Puja', key: 'tulasiPuja', width: 14 },
           { header: 'Guru Puja', key: 'guruPuja', width: 14 },
@@ -348,6 +440,22 @@ export class SadhanaService {
           { header: 'Date', key: 'date', width: 16 },
           { header: 'Devotee Name', key: 'devoteeName', width: 26 },
           { header: 'Japa Rounds', key: 'japaRounds', width: 14 },
+          { header: 'Before 6 AM', key: 'japaBefore6', width: 19 },
+          { header: 'By 10 AM', key: 'japaBy10', width: 19 },
+          { header: 'Japa target', key: 'japaTarget', width: 19 },
+          { header: 'Prabhupada hearing min', key: 'hearingPrabhupadaMinutes', width: 19 },
+          { header: 'Guru hearing min', key: 'hearingGuruMinutes', width: 19 },
+          { header: 'Other hearing min', key: 'hearingOtherMinutes', width: 19 },
+          { header: 'Home arati', key: 'homeArati', width: 19 },
+          { header: 'Preaching', key: 'preaching', width: 19 },
+          { header: 'Mentee meeting', key: 'mentorMeeting', width: 19 },
+          { header: 'Festival / Sunday feast', key: 'festivalFeast', width: 19 },
+          { header: 'Morning 4:30', key: 'morning430', width: 19 },
+          { header: 'Morning 7:00', key: 'morning700', width: 19 },
+          { header: 'Humility service', key: 'humilityService', width: 19 },
+          { header: 'Service category', key: 'serviceCategory', width: 19 },
+          { header: 'Library reading min', key: 'libraryReadingMinutes', width: 20 },
+          { header: 'Combined reading min', key: 'totalReadingMinutes', width: 20 },
           { header: 'Mangala Arati', key: 'mangalaArati', width: 16 },
           { header: 'Tulasi Puja', key: 'tulasiPuja', width: 14 },
           { header: 'Guru Puja', key: 'guruPuja', width: 14 },
@@ -365,6 +473,22 @@ export class SadhanaService {
       const baseRow = {
         date: this.dateKey(entry.entryDate),
         japaRounds: entry.japaRounds,
+        japaBefore6: entry.japaBefore6??'',
+        japaBy10: entry.japaBy10??'',
+        japaTarget: entry.japaTarget??'',
+        hearingPrabhupadaMinutes: entry.hearingPrabhupadaMinutes??'',
+        hearingGuruMinutes: entry.hearingGuruMinutes??'',
+        hearingOtherMinutes: entry.hearingOtherMinutes??'',
+        homeArati: entry.homeArati==null?'':this.yesNo(entry.homeArati),
+        preaching: entry.preaching==null?'':this.yesNo(entry.preaching),
+        mentorMeeting: entry.mentorMeeting==null?'':this.yesNo(entry.mentorMeeting),
+        festivalFeast: entry.festivalFeast==null?'':this.yesNo(entry.festivalFeast),
+        morning430: entry.morning430==null?'':this.yesNo(entry.morning430),
+        morning700: entry.morning700==null?'':this.yesNo(entry.morning700),
+        humilityService: entry.humilityService==null?'':this.yesNo(entry.humilityService),
+        serviceCategory: entry.serviceCategory??'',
+        libraryReadingMinutes: entry.libraryReadingMinutes,
+        totalReadingMinutes: entry.totalReadingMinutes,
         mangalaArati: this.yesNo(entry.mangalaArati),
         tulasiPuja: this.yesNo(entry.tulasiPuja),
         guruPuja: this.yesNo(entry.guruPuja),
@@ -449,7 +573,7 @@ export class SadhanaService {
 
       existing.daysSubmitted += 1;
       existing.totalJapaRounds += entry.japaRounds;
-      existing.totalReadingMinutes += entry.readingMinutes;
+      existing.totalReadingMinutes += entry.totalReadingMinutes;
       existing.totalServiceMinutes += entry.serviceMinutes;
       existing.mangalaAratiCount += entry.mangalaArati ? 1 : 0;
       existing.tulasiPujaCount += entry.tulasiPuja ? 1 : 0;
@@ -459,6 +583,14 @@ export class SadhanaService {
       summary.set(entry.userId, existing);
     }
 
+    const logs=await this.prisma.libraryReading.findMany({where:{userId:{in:accessibleUserIds},entryDate:{gte:fromDate,lte:toDate},minutes:{gt:0}},include:{user:{select:{fullName:true,email:true}}},orderBy:{entryDate:'asc'}});
+    const submitted=new Set(entries.map(e=>e.userId+':'+this.dateKey(e.entryDate)));
+    // Include library-only days in reading totals but never count them as submitted Sadhana.
+    for(const log of logs){
+      if(submitted.has(log.userId+':'+this.dateKey(log.entryDate)))continue;
+      const item=summary.get(log.userId)??{fullName:log.user.fullName,email:log.user.email,daysSubmitted:0,totalJapaRounds:0,totalReadingMinutes:0,totalServiceMinutes:0,mangalaAratiCount:0,tulasiPujaCount:0,guruPujaCount:0,bhagavatamClassCount:0};
+      item.totalReadingMinutes+=log.minutes;summary.set(log.userId,item);
+    }
     for (const item of summary.values()) {
       summarySheet.addRow({
         fullName: item.fullName,
@@ -478,6 +610,11 @@ export class SadhanaService {
     }
 
     this.styleWorksheet(summarySheet);
+    const readingSheet=workbook.addWorksheet('Library Reading');
+    readingSheet.columns=[{header:'Date',key:'date',width:16},{header:'Devotee',key:'name',width:28},{header:'Book',key:'book',width:45},{header:'Minutes',key:'minutes',width:12},{header:'Sadhana submitted',key:'submitted',width:20}];
+    for(const log of logs)readingSheet.addRow({date:this.dateKey(log.entryDate),name:log.user.fullName,book:catalogue.find(b=>b.key===log.bookKey)?.title??log.bookKey,minutes:log.minutes,submitted:submitted.has(log.userId+':'+this.dateKey(log.entryDate))?'Yes':'No'});
+    this.styleWorksheet(readingSheet);
+    appendMonthlyTracker(workbook,entries,logs,fromDate,toDate);
 
     const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
 
@@ -583,8 +720,7 @@ export class SadhanaService {
       );
     }
 
-    const allowedIds = await this.collectSubordinateUserIds(requester.id);
-    allowedIds.add(requester.id);
+    const allowedIds = new Set(await devotionalMemberIds(this.prisma,requester)??[requester.id]);
 
     if (input.memberUserId) {
       if (!allowedIds.has(input.memberUserId)) {
@@ -597,41 +733,6 @@ export class SadhanaService {
     }
 
     return [...allowedIds];
-  }
-
-  private async collectSubordinateUserIds(rootUserId: string) {
-    const collected = new Set<string>();
-    let currentLevel = [rootUserId];
-
-    for (let depth = 0; depth < 10; depth++) {
-      const subordinates = await this.prisma.user.findMany({
-        where: {
-          isActive: true,
-          reportsToUserId: {
-            in: currentLevel,
-          },
-        },
-        select: {
-          id: true,
-        },
-      });
-
-      const nextLevel = subordinates
-        .map((user) => user.id)
-        .filter((id) => !collected.has(id));
-
-      if (nextLevel.length === 0) {
-        break;
-      }
-
-      for (const id of nextLevel) {
-        collected.add(id);
-      }
-
-      currentLevel = nextLevel;
-    }
-
-    return collected;
   }
 
   private isFacilitatorRole(role: UserRole) {
@@ -757,6 +858,20 @@ export class SadhanaService {
       userId: dto.userId,
       entryDate: new Date(dto.entryDate),
       japaRounds: dto.japaRounds,
+      japaBefore6: dto.japaBefore6,
+      japaBy10: dto.japaBy10,
+      japaTarget: dto.japaTarget,
+      hearingPrabhupadaMinutes: dto.hearingPrabhupadaMinutes,
+      hearingGuruMinutes: dto.hearingGuruMinutes,
+      hearingOtherMinutes: dto.hearingOtherMinutes,
+      homeArati: dto.homeArati,
+      preaching: dto.preaching,
+      mentorMeeting: dto.mentorMeeting,
+      festivalFeast: dto.festivalFeast,
+      morning430: dto.morning430,
+      morning700: dto.morning700,
+      humilityService: dto.humilityService,
+      serviceCategory: dto.serviceCategory,
       mangalaArati: dto.mangalaArati ?? false,
       tulasiPuja: dto.tulasiPuja ?? false,
       guruPuja: dto.guruPuja ?? false,
