@@ -11,5 +11,6 @@ export class LibraryController {
  @Put(':key/entry') entry(@Req() req:AuthRequest,@Param('key') key:string,@Body() input:Record<string,unknown>){return this.service.saveEntry(req.user.userId,key,input??{});}
  @Put(':key/progress') progress(@Req() req:AuthRequest,@Param('key') key:string,@Body() input:Record<string,unknown>){return this.service.saveProgress(req.user.userId,key,input??{});}
  @Put(':key/reading') reading(@Req() req:AuthRequest,@Param('key') key:string,@Body() input:Record<string,unknown>){return this.service.saveReading(req.user.userId,key,input??{});}
+ @Put(':key/tick') tick(@Req() req:AuthRequest,@Param('key') key:string,@Body() input:Record<string,unknown>){return this.service.saveTick(req.user.userId,key,input??{});}
  @Get(':key/history') history(@Req() req:AuthRequest,@Param('key') key:string){return this.service.history(req.user.userId,key);}
 }
