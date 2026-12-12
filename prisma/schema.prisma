@@ -90,6 +90,8 @@ model User {
   libraryReading LibraryReading[]
 
   @@map("users")
+  libraryReadingTicks LibraryReadingTick[]
+
 }
 
 model Temple {
@@ -445,4 +447,15 @@ model LibraryReading {
   @@id([userId, bookKey, entryDate])
   @@index([userId, entryDate])
   @@map("library_reading")
+}
+
+model LibraryReadingTick {
+  userId String @map("user_id") @db.Uuid
+  tickAt DateTime @map("tick_at") @db.Timestamptz(6)
+  bookKey String @map("book_key") @db.VarChar(40)
+  entryDate DateTime @map("entry_date") @db.Date
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  @@id([userId, tickAt])
+  @@index([userId,bookKey,entryDate], map: "library_reading_ticks_day_idx")
+  @@map("library_reading_ticks")
 }
