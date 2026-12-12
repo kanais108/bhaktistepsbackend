@@ -87,6 +87,18 @@ export class LibraryService {
       return {progress:savedProgress,reading:savedReading};
     });
   }
+  async saveTick(userId:string,key:string,input:Record<string,unknown>){
+    await this.active(userId); this.book(key);
+    const entryDate=dateKey(input.entryDate);
+    if(typeof input.tickAt!=='string')throw new BadRequestException('Invalid reading interval');
+    const tick=new Date(input.tickAt),now=Date.now();
+    if(!Number.isFinite(tick.getTime())||tick.getTime()%60000!==0||tick.getTime()>now||tick.getTime()<now-7*86400000||Math.abs(entryDate.getTime()-tick.getTime())>2*86400000)throw new BadRequestException('Invalid reading interval');
+    return this.db.$transaction(async tx=>{
+      const inserted=await tx.$executeRaw`INSERT INTO public.library_reading_ticks(user_id,tick_at,book_key,entry_date) VALUES (${userId}::uuid,${tick},${key},${entryDate}::date) ON CONFLICT DO NOTHING`;
+      if(inserted===1)await tx.$executeRaw`INSERT INTO public.library_reading(user_id,book_key,entry_date,minutes,updated_at) VALUES (${userId}::uuid,${key},${entryDate}::date,1,now()) ON CONFLICT(user_id,book_key,entry_date) DO UPDATE SET minutes=LEAST(1440,library_reading.minutes+1),updated_at=now()`;
+      return {accepted:inserted===1};
+    });
+  }
   async history(userId:string,key:string) {
     await this.active(userId); this.book(key);
     return this.db.libraryReading.findMany({where:{userId,bookKey:key},orderBy:{entryDate:'desc'},take:90});
