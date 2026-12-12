@@ -10,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { AccessScopeService } from '../authz/access-scope.service';
+import { devotionalMemberIds } from '../authz/devotional-member-scope';
 
 @Injectable()
 export class UsersService {
@@ -46,8 +47,10 @@ export class UsersService {
   }
 
   async findAllScoped(viewerUserId: string, search?: string) {
-    const { accessibleUserIds } =
+    const { accessibleUserIds: legacyIds,currentUser } =
       await this.accessScopeService.getReadableScope(viewerUserId);
+    const memberIds=await devotionalMemberIds(this.prisma,currentUser);
+    const accessibleUserIds=legacyIds===null||memberIds===null?null:[...new Set([...legacyIds,...memberIds])];
 
     const trimmedSearch = search?.trim();
 

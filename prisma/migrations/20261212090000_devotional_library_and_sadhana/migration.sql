@@ -41,10 +41,12 @@ CREATE TABLE "library_reading" (
  updated_at TIMESTAMPTZ(6) NOT NULL, PRIMARY KEY(user_id,book_key,entry_date)
 );
 CREATE INDEX "library_reading_user_id_entry_date_idx" ON "library_reading"(user_id,entry_date);
+-- The app accesses devotional data through the authenticated NestJS API only.
+ALTER TABLE "sadhana" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "library_progress" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "library_reading" ENABLE ROW LEVEL SECURITY;
 DO $$ BEGIN
- IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='anon') THEN REVOKE ALL ON "library_progress","library_reading" FROM anon; END IF;
- IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN REVOKE ALL ON "library_progress","library_reading" FROM authenticated; END IF;
+ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='anon') THEN REVOKE ALL ON "sadhana","library_progress","library_reading" FROM anon; END IF;
+ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN REVOKE ALL ON "sadhana","library_progress","library_reading" FROM authenticated; END IF;
 END $$;
 COMMIT;

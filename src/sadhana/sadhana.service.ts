@@ -14,6 +14,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateSadhanaDto } from './dto/create-sadhana.dto';
 import { checkedInt, dateKey } from '../library/library.service';
 import { catalogue } from '../library/catalogue';
+import { devotionalMemberIds } from '../authz/devotional-member-scope';
+import { appendMonthlyTracker } from './monthly-tracker';
 
 type SadhanaReportScope = 'me' | 'members';
 
@@ -89,7 +91,7 @@ export class SadhanaService {
   async findAll(userId:string) {
     const actor=await this.assertActive(userId);
     if (actor.role!=='SUPER_ADMIN'&&actor.role!=='CIRCLE_LEADER') throw new ForbiddenException('Use your own history');
-    return this.prisma.sadhana.findMany({orderBy:{entryDate:'desc'},include:{user:true},take:5000});
+    return this.attachReading(await this.prisma.sadhana.findMany({orderBy:{entryDate:'desc'},include:{user:true},take:5000}));
   }
 
   private validateEnhanced(dto:CreateSadhanaDto,existing?:{japaRounds:number;japaBefore6:number|null;japaBy10:number|null}) {
@@ -250,10 +252,8 @@ export class SadhanaService {
       (sum, entry) => sum + entry.japaRounds,
       0,
     );
-    const totalReadingMinutes = entries.reduce(
-      (sum, entry) => sum + entry.totalReadingMinutes,
-      0,
-    );
+    const allReading=await this.prisma.libraryReading.aggregate({where:{userId:input.memberUserId,entryDate:{gte:fromDate,lte:toDate}},_sum:{minutes:true}});
+    const totalReadingMinutes=entries.reduce((sum,entry)=>sum+entry.readingMinutes,0)+(allReading._sum.minutes??0);
     const totalServiceMinutes = entries.reduce(
       (sum, entry) => sum + entry.serviceMinutes,
       0,
@@ -583,6 +583,14 @@ export class SadhanaService {
       summary.set(entry.userId, existing);
     }
 
+    const logs=await this.prisma.libraryReading.findMany({where:{userId:{in:accessibleUserIds},entryDate:{gte:fromDate,lte:toDate},minutes:{gt:0}},include:{user:{select:{fullName:true,email:true}}},orderBy:{entryDate:'asc'}});
+    const submitted=new Set(entries.map(e=>e.userId+':'+this.dateKey(e.entryDate)));
+    // Include library-only days in reading totals but never count them as submitted Sadhana.
+    for(const log of logs){
+      if(submitted.has(log.userId+':'+this.dateKey(log.entryDate)))continue;
+      const item=summary.get(log.userId)??{fullName:log.user.fullName,email:log.user.email,daysSubmitted:0,totalJapaRounds:0,totalReadingMinutes:0,totalServiceMinutes:0,mangalaAratiCount:0,tulasiPujaCount:0,guruPujaCount:0,bhagavatamClassCount:0};
+      item.totalReadingMinutes+=log.minutes;summary.set(log.userId,item);
+    }
     for (const item of summary.values()) {
       summarySheet.addRow({
         fullName: item.fullName,
@@ -604,10 +612,9 @@ export class SadhanaService {
     this.styleWorksheet(summarySheet);
     const readingSheet=workbook.addWorksheet('Library Reading');
     readingSheet.columns=[{header:'Date',key:'date',width:16},{header:'Devotee',key:'name',width:28},{header:'Book',key:'book',width:45},{header:'Minutes',key:'minutes',width:12},{header:'Sadhana submitted',key:'submitted',width:20}];
-    const logs=await this.prisma.libraryReading.findMany({where:{userId:{in:accessibleUserIds},entryDate:{gte:fromDate,lte:toDate},minutes:{gt:0}},include:{user:{select:{fullName:true}}},orderBy:{entryDate:'asc'}});
-    const submitted=new Set(entries.map(e=>e.userId+':'+this.dateKey(e.entryDate)));
     for(const log of logs)readingSheet.addRow({date:this.dateKey(log.entryDate),name:log.user.fullName,book:catalogue.find(b=>b.key===log.bookKey)?.title??log.bookKey,minutes:log.minutes,submitted:submitted.has(log.userId+':'+this.dateKey(log.entryDate))?'Yes':'No'});
     this.styleWorksheet(readingSheet);
+    appendMonthlyTracker(workbook,entries,logs,fromDate,toDate);
 
     const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
 
@@ -713,8 +720,7 @@ export class SadhanaService {
       );
     }
 
-    const allowedIds = await this.collectSubordinateUserIds(requester.id);
-    allowedIds.add(requester.id);
+    const allowedIds = new Set(await devotionalMemberIds(this.prisma,requester)??[requester.id]);
 
     if (input.memberUserId) {
       if (!allowedIds.has(input.memberUserId)) {
@@ -727,41 +733,6 @@ export class SadhanaService {
     }
 
     return [...allowedIds];
-  }
-
-  private async collectSubordinateUserIds(rootUserId: string) {
-    const collected = new Set<string>();
-    let currentLevel = [rootUserId];
-
-    for (let depth = 0; depth < 10; depth++) {
-      const subordinates = await this.prisma.user.findMany({
-        where: {
-          isActive: true,
-          reportsToUserId: {
-            in: currentLevel,
-          },
-        },
-        select: {
-          id: true,
-        },
-      });
-
-      const nextLevel = subordinates
-        .map((user) => user.id)
-        .filter((id) => !collected.has(id));
-
-      if (nextLevel.length === 0) {
-        break;
-      }
-
-      for (const id of nextLevel) {
-        collected.add(id);
-      }
-
-      currentLevel = nextLevel;
-    }
-
-    return collected;
   }
 
   private isFacilitatorRole(role: UserRole) {

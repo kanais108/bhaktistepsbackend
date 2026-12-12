@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { catalogue } from './catalogue';
+import { devotionalMemberIds } from '../authz/devotional-member-scope';
 
 export function dateKey(value: unknown): Date {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new BadRequestException('Use YYYY-MM-DD');
@@ -47,9 +48,8 @@ export class LibraryService {
       minutesToday:logs.find(p=>p.bookKey===book.key)?.minutes??0,
       totalMinutes:totals.find(p=>p.bookKey===book.key)?._sum.minutes??0}));
   }
-  async saveProgress(userId: string, key: string, input: Record<string,unknown>) {
-    await this.active(userId);
-    const book = this.book(key);
+  private progressData(key:string,input:Record<string,unknown>) {
+    const book=this.book(key);
     if (typeof input.status !== 'string' || !['NOT_STARTED','READING','COMPLETED'].includes(input.status)) throw new BadRequestException('Invalid reading status');
     const position = input.position == null || input.position === '' ? null : input.position;
     if (position !== null && (typeof position !== 'string' || position.length>200)) throw new BadRequestException('Invalid reading position');
@@ -57,16 +57,35 @@ export class LibraryService {
     if (input.status === 'COMPLETED' && book.units !== null) completedUnits=book.units;
     if (input.status === 'NOT_STARTED') completedUnits=0;
     const bookmarkUrl=safeBookmark(input.bookmarkUrl,book.url);
-    const data={status:input.status,position:position as string|null,completedUnits,bookmarkUrl};
+    return {status:input.status,position:position as string|null,completedUnits,bookmarkUrl};
+  }
+  async saveProgress(userId:string,key:string,input:Record<string,unknown>) {
+    await this.active(userId);
+    const data=this.progressData(key,input);
     return this.db.libraryProgress.upsert({where:{userId_bookKey:{userId,bookKey:key}},update:data,create:{userId,bookKey:key,...data}});
   }
-  async saveReading(userId: string,key:string,input:Record<string,unknown>) {
-    await this.active(userId); this.book(key);
+  private readingData(key:string,input:Record<string,unknown>) {
+    this.book(key);
     const entryDate=dateKey(input.entryDate), minutes=checkedInt(input.minutes,0,1440,'Reading minutes');
     // Day keys are local calendar dates; allow at most tomorrow in UTC for time-zone differences.
     if (entryDate.getTime() > Date.now()+86400000) throw new BadRequestException('Date cannot be in the future');
+    return {entryDate,minutes};
+  }
+  async saveReading(userId:string,key:string,input:Record<string,unknown>){
+    await this.active(userId);
+    const {entryDate,minutes}=this.readingData(key,input);
     return this.db.libraryReading.upsert({where:{userId_bookKey_entryDate:{userId,bookKey:key,entryDate}},
       update:{minutes},create:{userId,bookKey:key,entryDate,minutes}});
+  }
+  async saveEntry(userId:string,key:string,input:Record<string,unknown>){
+    await this.active(userId);
+    const progress=this.progressData(key,input);
+    const {entryDate,minutes}=this.readingData(key,input);
+    return this.db.$transaction(async tx=>{
+      const savedProgress=await tx.libraryProgress.upsert({where:{userId_bookKey:{userId,bookKey:key}},update:progress,create:{userId,bookKey:key,...progress}});
+      const savedReading=await tx.libraryReading.upsert({where:{userId_bookKey_entryDate:{userId,bookKey:key,entryDate}},update:{minutes},create:{userId,bookKey:key,entryDate,minutes}});
+      return {progress:savedProgress,reading:savedReading};
+    });
   }
   async history(userId:string,key:string) {
     await this.active(userId); this.book(key);
@@ -74,20 +93,9 @@ export class LibraryService {
   }
   async report(actorId:string,memberId?:string,from?:string,to?:string) {
     const actor=await this.active(actorId);
-    let ids: string[]|undefined;
-    if (actor.role==='SUPER_ADMIN'||actor.role==='CIRCLE_LEADER') ids=undefined;
-    else if(actor.role==='DEVOTEE') ids=[actor.id];
-    else {
-      const collected=new Set([actor.id]);let frontier=[actor.id];
-      for(let i=0;i<10&&frontier.length;i++) {
-        const children=await this.db.user.findMany({where:{reportsToUserId:{in:frontier},isActive:true},select:{id:true}});
-        const memberships=await this.db.programMember.findMany({where:{isActive:true,batch:{isActive:true,leaderId:{in:frontier}},user:{isActive:true}},select:{userId:true}});
-        for(const m of memberships) collected.add(m.userId);
-        frontier=children.map(c=>c.id).filter(id=>!collected.has(id));for(const id of frontier)collected.add(id);
-      }
-      ids=[...collected];
-    }
-    if(memberId&&ids&&!ids.includes(memberId)) throw new ForbiddenException('Member outside your scope');
+    const ids=await devotionalMemberIds(this.db,actor);
+    if(memberId&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(memberId))throw new BadRequestException('Invalid member ID');
+    if(memberId&&ids&&!ids.includes(memberId))throw new ForbiddenException('Member outside your scope');
     const userWhere=memberId?{userId:memberId}:ids?{userId:{in:ids}}:{};
     const end=dateKey(to??new Date().toISOString().slice(0,10)),start=dateKey(from??new Date(end.getTime()-29*86400000).toISOString().slice(0,10));
     if(start>end||end.getTime()-start.getTime()>366*86400000)throw new BadRequestException('Choose up to one year');
@@ -96,6 +104,6 @@ export class LibraryService {
       this.db.libraryReading.groupBy({by:['userId','bookKey'],where:{...userWhere,entryDate:{gte:start,lte:end}},_sum:{minutes:true}}),
     ]);
     const users=await this.db.user.findMany({where:{id:{in:[...new Set(reading.map(r=>r.userId))]}},select:{id:true,fullName:true}});
-    return {progress,reading:reading.map(r=>({...r,fullName:users.find(u=>u.id===r.userId)?.fullName??'',minutes:r._sum.minutes??0}))};
+    return {progress:progress.map(p=>({...p,bookTitle:catalogue.find(b=>b.key===p.bookKey)?.title??p.bookKey})),reading:reading.map(r=>({...r,bookTitle:catalogue.find(b=>b.key===r.bookKey)?.title??r.bookKey,fullName:users.find(u=>u.id===r.userId)?.fullName??'',minutes:r._sum.minutes??0}))};
   }
 }

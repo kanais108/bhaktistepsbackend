@@ -1,0 +1,19 @@
+# Isolated database for local feature testing. No production credentials.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: bhakti_local
+      POSTGRES_PASSWORD: local_devotional_only
+      POSTGRES_DB: bhaktisteps_devotional
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - devotional_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bhakti_local -d bhaktisteps_devotional"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+volumes:
+  devotional_data:
