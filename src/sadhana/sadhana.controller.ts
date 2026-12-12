@@ -6,6 +6,7 @@ import {
   ForbiddenException,
   Req,
   UseGuards,
+  ValidationPipe,
   Param,
   Patch,
   Post,
@@ -20,25 +21,36 @@ type AuthenticatedRequest = { user: { userId: string } };
 import { SadhanaService } from './sadhana.service';
 import { CreateSadhanaDto } from './dto/create-sadhana.dto';
 
+@UseGuards(JwtAuthGuard)
 @Controller('sadhana')
 export class SadhanaController {
   constructor(private readonly sadhanaService: SadhanaService) {}
 
   @Post()
-  create(@Body() createSadhanaDto: CreateSadhanaDto) {
+  create(@Req() req: AuthenticatedRequest, @Body(new ValidationPipe({whitelist:true,transform:true})) createSadhanaDto: CreateSadhanaDto) {
+    this.assertAuthenticatedFacilitator(req,createSadhanaDto.userId);
     return this.sadhanaService.create(createSadhanaDto);
   }
 
   @Get()
-  findAll() {
-    return this.sadhanaService.findAll();
+  findAll(@Req() req:AuthenticatedRequest) {
+    return this.sadhanaService.findAll(req.user.userId);
   }
+
+  @Get('library-minutes')
+  async libraryMinutes(@Req() req:AuthenticatedRequest,@Query('day') day:string){await this.sadhanaService.assertActive(req.user.userId);return {minutes:await this.sadhanaService.libraryMinutes(req.user.userId,day)};}
+
+  @Get('goals')
+  goals(@Req() req:AuthenticatedRequest,@Query('day') day:string){return this.sadhanaService.goals(req.user.userId,day);}
 
   @Get('today')
   async isTodayDone(
+    @Req() req:AuthenticatedRequest,
     @Query('userId') userId: string,
     @Query('entryDate') entryDate?: string,
   ) {
+    this.assertAuthenticatedFacilitator(req,userId);
+    await this.sadhanaService.assertActive(userId);
     this.validateUuid(userId, 'userId');
 
     const done = await this.sadhanaService.isSadhanaDoneToday(
@@ -51,9 +63,12 @@ export class SadhanaController {
 
   @Get('today-entry')
   async getTodayEntry(
+    @Req() req:AuthenticatedRequest,
     @Query('userId') userId: string,
     @Query('entryDate') entryDate?: string,
   ) {
+    this.assertAuthenticatedFacilitator(req,userId);
+    await this.sadhanaService.assertActive(userId);
     this.validateUuid(userId, 'userId');
 
     const entry = await this.sadhanaService.getTodaySadhanaEntry(
@@ -66,9 +81,12 @@ export class SadhanaController {
 
   @Get('streak')
   async getStreak(
+    @Req() req:AuthenticatedRequest,
     @Query('userId') userId: string,
     @Query('entryDate') entryDate?: string,
   ) {
+    this.assertAuthenticatedFacilitator(req,userId);
+    await this.sadhanaService.assertActive(userId);
     this.validateUuid(userId, 'userId');
 
     const streak = await this.sadhanaService.getSadhanaStreak(
@@ -80,7 +98,9 @@ export class SadhanaController {
   }
 
   @Get('history')
-  async getHistory(@Query('userId') userId: string) {
+  async getHistory(@Req() req:AuthenticatedRequest,@Query('userId') userId: string) {
+    this.assertAuthenticatedFacilitator(req,userId);
+    await this.sadhanaService.assertActive(userId);
     this.validateUuid(userId, 'userId');
 
     return this.sadhanaService.getSadhanaHistory(userId);
@@ -88,11 +108,14 @@ export class SadhanaController {
 
   @Get('report/export')
   async exportMySadhanaReport(
+    @Req() req:AuthenticatedRequest,
     @Query('userId') userId: string,
     @Query('fromDate') fromDate: string | undefined,
     @Query('toDate') toDate: string | undefined,
     @Res() response: Response,
   ) {
+    this.assertAuthenticatedFacilitator(req,userId);
+    await this.sadhanaService.assertActive(userId);
     this.validateUuid(userId, 'userId');
 
     const file = await this.sadhanaService.buildSadhanaReport({
@@ -107,6 +130,7 @@ export class SadhanaController {
 
   @Post('report/email')
   async emailMySadhanaReport(
+    @Req() req:AuthenticatedRequest,
     @Body()
     body: {
       userId?: string;
@@ -115,6 +139,7 @@ export class SadhanaController {
       email?: string;
     },
   ) {
+    this.assertAuthenticatedFacilitator(req,body.userId);
     this.validateUuid(body.userId ?? '', 'userId');
     this.validateEmail(body.email ?? '');
 
@@ -209,7 +234,8 @@ export class SadhanaController {
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() updateSadhanaDto: CreateSadhanaDto) {
+  update(@Req() req:AuthenticatedRequest,@Param('id') id: string, @Body(new ValidationPipe({whitelist:true,transform:true})) updateSadhanaDto: CreateSadhanaDto) {
+    this.assertAuthenticatedFacilitator(req,updateSadhanaDto.userId);
     this.validateUuid(id, 'id');
 
     return this.sadhanaService.update(id, updateSadhanaDto);

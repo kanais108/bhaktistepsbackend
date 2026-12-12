@@ -24,6 +24,75 @@ export class CreateSadhanaDto {
   japaRounds?: number;
 
   @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(64)
+  japaBefore6?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(64)
+  japaBy10?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(64)
+  japaTarget?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1440)
+  hearingPrabhupadaMinutes?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1440)
+  hearingGuruMinutes?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1440)
+  hearingOtherMinutes?: number | null;
+
+  @IsOptional()
+  @IsBoolean()
+  homeArati?: boolean | null;
+
+  @IsOptional()
+  @IsBoolean()
+  preaching?: boolean | null;
+
+  @IsOptional()
+  @IsBoolean()
+  mentorMeeting?: boolean | null;
+
+  @IsOptional()
+  @IsBoolean()
+  festivalFeast?: boolean | null;
+
+  @IsOptional()
+  @IsBoolean()
+  morning430?: boolean | null;
+
+  @IsOptional()
+  @IsBoolean()
+  morning700?: boolean | null;
+
+  @IsOptional()
+  @IsBoolean()
+  humilityService?: boolean | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  serviceCategory?: string | null;
+
+  @IsOptional()
   @IsBoolean()
   mangalaArati?: boolean;
 

@@ -86,6 +86,8 @@ model User {
   markedProgramAttendance ProgramAttendance[] @relation("ProgramAttendanceMarkedBy")
 
   bookDistributionEntries BookDistributionEntry[]
+  libraryProgress LibraryProgress[]
+  libraryReading LibraryReading[]
 
   @@map("users")
 }
@@ -186,6 +188,20 @@ model Sadhana {
   userId          String   @map("user_id") @db.Uuid
   entryDate       DateTime @map("entry_date") @db.Date
   japaRounds      Int      @default(0) @map("japa_rounds")
+  japaBefore6 Int? @map("japa_before_6")
+  japaBy10 Int? @map("japa_by_10")
+  japaTarget Int? @map("japa_target")
+  hearingPrabhupadaMinutes Int? @map("hearing_prabhupada_minutes")
+  hearingGuruMinutes Int? @map("hearing_guru_minutes")
+  hearingOtherMinutes Int? @map("hearing_other_minutes")
+  homeArati Boolean? @map("home_arati")
+  preaching Boolean? @map("preaching")
+  mentorMeeting Boolean? @map("mentor_meeting")
+  festivalFeast Boolean? @map("festival_feast")
+  morning430 Boolean? @map("morning_430")
+  morning700 Boolean? @map("morning_700")
+  humilityService Boolean? @map("humility_service")
+  serviceCategory String? @map("service_category") @db.VarChar(50)
   mangalaArati    Boolean  @default(false) @map("mangala_arati")
   tulasiPuja      Boolean  @default(false) @map("tulasi_puja")
   guruPuja        Boolean  @default(false) @map("guru_puja")
@@ -404,4 +420,29 @@ model BookDistributionEntry {
   @@index([campaignId, groupId, entryDate], map: "book_entries_campaign_group_day_idx")
   @@index([userId])
   @@map("book_distribution_entries")
+}
+
+model LibraryProgress {
+  userId String @map("user_id") @db.Uuid
+  bookKey String @map("book_key") @db.VarChar(40)
+  status String @default("NOT_STARTED") @db.VarChar(20)
+  position String? @db.VarChar(200)
+  completedUnits Int? @map("completed_units")
+  bookmarkUrl String? @map("bookmark_url") @db.VarChar(500)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([userId, bookKey])
+  @@map("library_progress")
+}
+
+model LibraryReading {
+  userId String @map("user_id") @db.Uuid
+  bookKey String @map("book_key") @db.VarChar(40)
+  entryDate DateTime @map("entry_date") @db.Date
+  minutes Int
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([userId, bookKey, entryDate])
+  @@index([userId, entryDate])
+  @@map("library_reading")
 }
