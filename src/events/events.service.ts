@@ -1,8 +1,10 @@
 import {
   ForbiddenException,
+  BadRequestException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { CreateEventSeriesDto } from './dto/create-event-series.dto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AccessScopeService } from '../authz/access-scope.service';
@@ -64,6 +66,55 @@ export class EventsService {
         createdByUser: true,
         tree: true,
       },
+    });
+  }
+
+  async createSeries(dto: CreateEventSeriesDto, viewerUserId: string) {
+    const creator = await this.accessScopeService.getUserOrThrow(viewerUserId);
+    if (!creator.isActive || creator.role !== 'SUPER_ADMIN') {
+      throw new ForbiddenException('Active super administrator required');
+    }
+    const title = dto.title.trim();
+    if (!title) throw new BadRequestException('Event title is required');
+    const temple = await this.prisma.temple.findFirst({where:{id:dto.templeId,isActive:true}});
+    if (!temple) throw new BadRequestException('Active temple required');
+    if (dto.groupId) {
+      const group = await this.prisma.group.findFirst({where:{id:dto.groupId,templeId:dto.templeId,isActive:true}});
+      if (!group) throw new BadRequestException('Group must belong to the selected temple');
+    }
+    if (!Array.isArray(dto.occurrences) || dto.occurrences.length < 2 || dto.occurrences.length > 52) {
+      throw new BadRequestException('Choose between 2 and 52 occurrences');
+    }
+    const dates = dto.occurrences.map(o=>({startsAt:new Date(o.startsAt),endsAt:new Date(o.endsAt)}));
+    dates.sort((a,b)=>a.startsAt.getTime()-b.startsAt.getTime());
+    const first = dates[0];
+    const maxSpan = 366 * 86400000;
+    for (let i=0;i<dates.length;i++) {
+      const {startsAt,endsAt}=dates[i];
+      if (!Number.isFinite(startsAt.getTime()) || !Number.isFinite(endsAt.getTime()) ||
+          endsAt <= startsAt || startsAt < new Date() ||
+          endsAt.getTime()-first.startsAt.getTime()>maxSpan ||
+          (i>0 && startsAt<dates[i-1].endsAt)) {
+        throw new BadRequestException('Use valid non-overlapping future dates within one year');
+      }
+    }
+    const rows: Prisma.EventCreateManyInput[] = dates.map(d=>({
+      templeId:dto.templeId,groupId:dto.groupId??null,category:dto.category,
+      title,description:dto.description??null,posterImageUrl:dto.posterImageUrl??null,
+      eventMode:dto.eventMode??'offline',locationName:dto.locationName??null,
+      attendanceMode:dto.attendanceMode??'qr',createdByUserId:viewerUserId,
+      treeId:creator.treeId??null,startsAt:d.startsAt,endsAt:d.endsAt,
+    }));
+    // Serialize duplicate checks for the same temple/group/title and write as one transaction.
+    return this.prisma.$transaction(async tx=>{
+      const key = JSON.stringify([dto.templeId,dto.groupId??null,title]);
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+      const existing=await tx.event.findFirst({where:{
+        templeId:dto.templeId,groupId:dto.groupId??null,title,
+        startsAt:{in:dates.map(d=>d.startsAt)},
+      },select:{id:true}});
+      if(existing)throw new BadRequestException('An occurrence already exists; no new events created');
+      return tx.event.createMany({data:rows});
     });
   }
 
