@@ -1,3 +1,7 @@
+ALTER TYPE "EventCategory" ADD VALUE IF NOT EXISTS 'kirtan';
+ALTER TYPE "EventCategory" ADD VALUE IF NOT EXISTS 'seva';
+ALTER TYPE "EventCategory" ADD VALUE IF NOT EXISTS 'retreat';
+ALTER TYPE "EventCategory" ADD VALUE IF NOT EXISTS 'spiritual_class';
 -- Additive only. Apply to the isolated test database first.
 ALTER TABLE "events" ADD COLUMN "featured" BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE "events" ADD COLUMN "meeting_url" TEXT;
