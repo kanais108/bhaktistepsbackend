@@ -40,7 +40,7 @@ export class AttendanceService {
           treeId: event.treeId ?? null,
         },
         include: {
-          event: true,
+          event: {omit:{meetingUrl:true}},
           user: true,
           markedByUser: true,
         },
@@ -141,7 +141,7 @@ export class AttendanceService {
       where,
       orderBy: { markedAt: 'desc' },
       include: {
-        event: true,
+        event: {omit:{meetingUrl:true}},
         user: true,
         markedByUser: true,
       },
