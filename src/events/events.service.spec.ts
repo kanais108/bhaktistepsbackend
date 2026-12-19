@@ -20,6 +20,7 @@ describe('EventsService enhancements',()=>{
     db={
       temple:{findFirst:jest.fn().mockResolvedValue({id:'temple'})},
       group:{findFirst:jest.fn().mockResolvedValue({id:'group'})},
+      programMember:{findMany:jest.fn().mockResolvedValue([])},
       groupMember:{findMany:jest.fn().mockResolvedValue([{groupId:'group',group:{templeId:'temple'}}])},
       event:{findFirst:jest.fn().mockResolvedValue(null),findMany:jest.fn().mockResolvedValue([]),createMany:jest.fn().mockResolvedValue({count:2}),updateMany:jest.fn().mockResolvedValue({count:2})},
       eventRegistration:{upsert:jest.fn().mockResolvedValue({status:'going'}),deleteMany:jest.fn().mockResolvedValue({count:1})},
@@ -57,6 +58,18 @@ describe('EventsService enhancements',()=>{
     expect(db.event.findMany.mock.calls[0][0].where).toEqual({
       isActive:true,OR:[{groupId:{in:['group']}},{groupId:null,templeId:{in:['temple']}}],
     });
+  });
+  it('preserves existing congregation-wide circle leader reads',async()=>{
+    scope.getReadableScope.mockResolvedValue({currentUser:{...member,role:'CIRCLE_LEADER'},accessibleUserIds:null});
+    await service.findAllScoped('member');
+    expect(db.event.findMany.mock.calls[0][0].where).toEqual({isActive:true});
+  });
+  it('includes active enrolled group memberships',async()=>{
+    db.programMember.findMany.mockResolvedValue([{batch:{group:{id:'batch-group',templeId:'batch-temple'}}}]);
+    await service.findAllScoped('member');
+    expect(db.event.findMany.mock.calls[0][0].where.OR).toEqual([
+      {groupId:{in:['group','batch-group']}},{groupId:null,templeId:{in:['temple','batch-temple']}},
+    ]);
   });
   it('denies RSVP when event is not in readable scope',async()=>{
     await expect(service.setRsvp('event','member','going')).rejects.toThrow('not available');
