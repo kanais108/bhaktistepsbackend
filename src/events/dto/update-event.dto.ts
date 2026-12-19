@@ -1,5 +1,6 @@
 import {
   IsDateString,
+  IsUrl,
   IsEnum,
   IsOptional,
   IsString,
@@ -29,6 +30,10 @@ export enum UpdateEventCategoryDto {
   festival = 'festival',
   youth_program = 'youth_program',
   course = 'course',
+  kirtan = 'kirtan',
+  seva = 'seva',
+  retreat = 'retreat',
+  spiritual_class = 'spiritual_class',
   other = 'other',
 }
 
@@ -82,4 +87,13 @@ export class UpdateEventDto {
   @IsOptional()
   @IsString()
   posterImageUrl?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  featured?: boolean;
+
+  @IsOptional()
+  @IsUrl({protocols:['https'],require_protocol:true,require_valid_protocol:true})
+  @MaxLength(2048)
+  meetingUrl?: string | null;
 }

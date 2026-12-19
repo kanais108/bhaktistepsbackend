@@ -7,6 +7,9 @@ import {
   Post,
   Req,
   UseGuards,
+  UsePipes,
+  ValidationPipe,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { Request } from 'express';
 import { Event } from '@prisma/client';
@@ -15,6 +18,8 @@ import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { EventsService } from './events.service';
 import { CreateEventDto } from './dto/create-event.dto';
+import { CreateEventSeriesDto } from './dto/create-event-series.dto';
+import { EventRsvpDto } from './dto/event-rsvp.dto';
 import { UpdateEventDto } from './dto/update-event.dto';
 
 type AuthenticatedRequest = Request & {
@@ -26,6 +31,7 @@ type AuthenticatedRequest = Request & {
 };
 
 @UseGuards(JwtAuthGuard)
+@UsePipes(new ValidationPipe({transform:true,whitelist:true}))
 @Controller('events')
 export class EventsController {
   constructor(private readonly eventsService: EventsService) {}
@@ -45,6 +51,25 @@ export class EventsController {
     });
   }
 
+  @UseGuards(RolesGuard)
+  @Roles('SUPER_ADMIN')
+  @Post('series')
+  createSeries(@Body() dto: CreateEventSeriesDto, @Req() req: AuthenticatedRequest) {
+    return this.eventsService.createSeries(dto, req.user.userId);
+  }
+
+  @UseGuards(RolesGuard)
+  @Roles('SUPER_ADMIN')
+  @Patch('series/:id/cancel')
+  cancelSeries(@Param('id',ParseUUIDPipe) id:string,@Req() req:AuthenticatedRequest){
+    return this.eventsService.cancelSeries(id,req.user.userId);
+  }
+
+  @Patch(':id/rsvp')
+  setRsvp(@Param('id',ParseUUIDPipe) id:string,@Body() dto:EventRsvpDto,@Req() req:AuthenticatedRequest){
+    return this.eventsService.setRsvp(id,req.user.userId,dto.status);
+  }
+
   @Get()
   findAll(@Req() req: AuthenticatedRequest): Promise<Event[]> {
     return this.eventsService.findAllScoped(req.user.userId);
@@ -54,7 +79,7 @@ export class EventsController {
   @Roles('SERVANT_LEADER', 'SECTOR_LEADER', 'CIRCLE_LEADER', 'SUPER_ADMIN')
   @Patch(':id')
   update(
-    @Param('id') id: string,
+    @Param('id',ParseUUIDPipe) id: string,
     @Body() updateEventDto: UpdateEventDto,
     @Req() req: AuthenticatedRequest,
   ) {
@@ -72,7 +97,7 @@ export class EventsController {
   @UseGuards(RolesGuard)
   @Roles('SERVANT_LEADER', 'SECTOR_LEADER', 'CIRCLE_LEADER', 'SUPER_ADMIN')
   @Patch(':id/deactivate')
-  deactivate(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
+  deactivate(@Param('id',ParseUUIDPipe) id: string, @Req() req: AuthenticatedRequest) {
     return this.eventsService.deactivate(id, req.user.userId);
   }
 }

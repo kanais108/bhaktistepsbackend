@@ -27,6 +27,10 @@ enum EventCategory {
   festival
   youth_program
   course
+  kirtan
+  seva
+  retreat
+  spiritual_class
   other
 }
 
@@ -78,6 +82,7 @@ model User {
   sadhanaEntries   Sadhana[]
   groupMemberships GroupMember[]
   createdEvents    Event[]
+  eventRegistrations EventRegistration[]
   deviceTokens     DeviceToken[]
 
   ledProgramBatches       ProgramBatch[]      @relation("ProgramBatchLeader")
@@ -139,7 +144,12 @@ model Event {
   tree           LeadershipTree? @relation(fields: [treeId], references: [id], onDelete: SetNull)
   attendances    Attendance[]
   posterImageUrl String?
+  featured Boolean @default(false)
+  meetingUrl String? @map("meeting_url")
+  seriesId String? @map("series_id") @db.Uuid
+  registrations EventRegistration[]
 
+  @@index([seriesId])
   @@map("events")
 }
 
@@ -458,4 +468,18 @@ model LibraryReadingTick {
   @@id([userId, tickAt])
   @@index([userId,bookKey,entryDate], map: "library_reading_ticks_day_idx")
   @@map("library_reading_ticks")
+}
+
+model EventRegistration {
+  eventId String @map("event_id") @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  status String @db.VarChar(16)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  event Event @relation(fields:[eventId],references:[id],onDelete:Cascade)
+  user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+
+  @@id([eventId,userId])
+  @@index([userId])
+  @@map("event_registrations")
 }
