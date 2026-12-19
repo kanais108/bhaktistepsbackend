@@ -126,12 +126,27 @@ export class EventsService {
       isActive: true,
     };
 
-    if (accessibleUserIds !== null) {
-      where.createdByUserId = { in: accessibleUserIds };
-
-      if (currentUser.treeId) {
-        where.treeId = currentUser.treeId;
+    if (currentUser.role !== 'SUPER_ADMIN') {
+      const memberships = await this.prisma.groupMember.findMany({
+        where:{userId:viewerUserId,group:{isActive:true}},
+        select:{groupId:true,group:{select:{templeId:true}}},
+      });
+      const groupIds=memberships.map(m=>m.groupId);
+      const templeIds=[...new Set(memberships.map(m=>m.group.templeId))];
+      const clauses: Prisma.EventWhereInput[] = [
+        {groupId:{in:groupIds}},
+        {groupId:null,templeId:{in:templeIds}},
+      ];
+      // Members can see their assigned group and congregation. Leadership
+      // management scope continues to cover the events they manage.
+      if(currentUser.role!=='DEVOTEE'){
+        if(currentUser.role==='CIRCLE_LEADER'&&currentUser.treeId){
+          clauses.push({treeId:currentUser.treeId});
+        }else{
+          clauses.push({createdByUserId:{in:accessibleUserIds??[viewerUserId]},...(currentUser.treeId?{treeId:currentUser.treeId}:{})});
+        }
       }
+      where.OR=clauses;
     }
 
     return this.prisma.event.findMany({
@@ -140,7 +155,7 @@ export class EventsService {
       include: {
         temple: true,
         group: true,
-        createdByUser: true,
+        createdByUser: {select:{id:true,fullName:true}},
       },
     });
   }
