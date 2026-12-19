@@ -27,6 +27,10 @@ enum EventCategory {
   festival
   youth_program
   course
+  kirtan
+  seva
+  retreat
+  spiritual_class
   other
 }
 
