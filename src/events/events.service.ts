@@ -32,6 +32,13 @@ export class EventsService {
     }
   }
 
+  private async authorizeTarget(userId:string,role:string,templeId:string,groupId?:string|null){
+    if(role==='SUPER_ADMIN')return;
+    const ids=await this.accessScopeService.getAccessibleUserIds(userId);
+    const member=await this.prisma.groupMember.findFirst({where:{userId:{in:ids??[userId]},group:{templeId,isActive:true},...(groupId?{groupId}:{})},select:{id:true}});
+    if(!member)throw new ForbiddenException('The selected congregation or group is outside your management scope');
+  }
+
   private meetingLink(value: string | null | undefined): string | null {
     if (!value) return null;
     try {
@@ -74,6 +81,7 @@ export class EventsService {
       }
 
       if (!creator.isActive || creator.role==='DEVOTEE') throw new ForbiddenException('Active leader required');
+      await this.authorizeTarget(creator.id,creator.role,data.templeId,data.groupId);
       treeId = creator.treeId ?? null;
     }
 
@@ -146,7 +154,7 @@ export class EventsService {
     // Serialize duplicate checks for the same temple/group/title and write as one transaction.
     return this.prisma.$transaction(async tx=>{
       const key = JSON.stringify([dto.templeId,dto.groupId??null,title]);
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))::text`;
       const existing=await tx.event.findFirst({where:{
         templeId:dto.templeId,groupId:dto.groupId??null,title,
         startsAt:{in:dates.map(d=>d.startsAt)},
@@ -287,9 +295,12 @@ export class EventsService {
     }
 
     this.validateTimes(data.startsAt??event.startsAt,data.endsAt??event.endsAt);
-    if(data.title!==undefined&&!data.title.trim())throw new BadRequestException('Title is required');
+    if(data.title!==undefined&&(typeof data.title!=='string'||!data.title.trim()))throw new BadRequestException('Title is required');
     if(data.templeId!==undefined||data.groupId!==undefined){
-      await this.validateTarget(data.templeId??event.templeId,data.groupId!==undefined?data.groupId:event.groupId);
+      const templeId=data.templeId??event.templeId;
+      const groupId=data.groupId!==undefined?data.groupId:event.groupId;
+      await this.validateTarget(templeId,groupId);
+      if(templeId!==event.templeId||groupId!==event.groupId)await this.authorizeTarget(viewerUserId,currentUser.role,templeId,groupId);
     }
     return this.prisma.event.update({
       where: { id: eventId },
@@ -314,12 +325,12 @@ export class EventsService {
         startsAt: data.startsAt ?? event.startsAt,
         endsAt: data.endsAt ?? event.endsAt,
         attendanceMode: data.attendanceMode ?? event.attendanceMode,
-        isActive: data.isActive !== undefined ? data.isActive : event.isActive,
+        isActive: data.isActive ?? event.isActive,
       },
       include: {
         temple: true,
         group: true,
-        createdByUser: true,
+        createdByUser: {select:{id:true,fullName:true}},
         tree: true,
       },
     });
