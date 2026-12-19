@@ -15,6 +15,7 @@ import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { EventsService } from './events.service';
 import { CreateEventDto } from './dto/create-event.dto';
+import { CreateEventSeriesDto } from './dto/create-event-series.dto';
 import { UpdateEventDto } from './dto/update-event.dto';
 
 type AuthenticatedRequest = Request & {
@@ -43,6 +44,13 @@ export class EventsController {
       endsAt: new Date(createEventDto.endsAt),
       createdByUserId: req.user.userId,
     });
+  }
+
+  @UseGuards(RolesGuard)
+  @Roles('SUPER_ADMIN')
+  @Post('series')
+  createSeries(@Body() dto: CreateEventSeriesDto, @Req() req: AuthenticatedRequest) {
+    return this.eventsService.createSeries(dto, req.user.userId);
   }
 
   @Get()
