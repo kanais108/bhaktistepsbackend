@@ -173,13 +173,18 @@ export class EventsService {
       isActive: true,
     };
 
-    if (currentUser.role !== 'SUPER_ADMIN') {
+    if (currentUser.role !== 'SUPER_ADMIN' && currentUser.role !== 'CIRCLE_LEADER') {
       const memberships = await this.prisma.groupMember.findMany({
         where:{userId:viewerUserId,group:{isActive:true}},
         select:{groupId:true,group:{select:{templeId:true}}},
       });
-      const groupIds=memberships.map(m=>m.groupId);
-      const templeIds=[...new Set(memberships.map(m=>m.group.templeId))];
+      const enrollment=await this.prisma.programMember.findMany({
+        where:{userId:viewerUserId,isActive:true,batch:{isActive:true,group:{isActive:true}}},
+        select:{batch:{select:{group:{select:{id:true,templeId:true}}}}},
+      });
+      const linked=enrollment.flatMap(m=>m.batch.group?[m.batch.group]:[]);
+      const groupIds=[...new Set([...memberships.map(m=>m.groupId),...linked.map(g=>g.id)])];
+      const templeIds=[...new Set([...memberships.map(m=>m.group.templeId),...linked.map(g=>g.templeId)])];
       const clauses: Prisma.EventWhereInput[] = [
         {groupId:{in:groupIds}},
         {groupId:null,templeId:{in:templeIds}},
@@ -187,11 +192,7 @@ export class EventsService {
       // Members can see their assigned group and congregation. Leadership
       // management scope continues to cover the events they manage.
       if(currentUser.role!=='DEVOTEE'){
-        if(currentUser.role==='CIRCLE_LEADER'&&currentUser.treeId){
-          clauses.push({treeId:currentUser.treeId});
-        }else{
-          clauses.push({createdByUserId:{in:accessibleUserIds??[viewerUserId]},...(currentUser.treeId?{treeId:currentUser.treeId}:{})});
-        }
+        clauses.push({createdByUserId:{in:accessibleUserIds??[viewerUserId]},...(currentUser.treeId?{treeId:currentUser.treeId}:{})});
       }
       where.OR=clauses;
     }
