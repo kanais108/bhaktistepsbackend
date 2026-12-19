@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { CreateEventSeriesDto } from './dto/create-event-series.dto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -16,6 +17,32 @@ export class EventsService {
     private readonly accessScopeService: AccessScopeService,
   ) {}
 
+  private validateTimes(startsAt: Date, endsAt: Date) {
+    if (!Number.isFinite(startsAt.getTime()) || !Number.isFinite(endsAt.getTime()) || endsAt <= startsAt) {
+      throw new BadRequestException('End time must be after a valid start time');
+    }
+  }
+
+  private async validateTarget(templeId: string, groupId?: string | null) {
+    if (!await this.prisma.temple.findFirst({where:{id:templeId,isActive:true},select:{id:true}})) {
+      throw new BadRequestException('Active temple required');
+    }
+    if (groupId && !await this.prisma.group.findFirst({where:{id:groupId,templeId,isActive:true},select:{id:true}})) {
+      throw new BadRequestException('Group must belong to the selected temple');
+    }
+  }
+
+  private meetingLink(value: string | null | undefined): string | null {
+    if (!value) return null;
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'https:' || url.username || url.password) throw new Error();
+      return url.toString();
+    } catch {
+      throw new BadRequestException('Use a valid HTTPS meeting link');
+    }
+  }
+
   async create(data: {
     templeId: string;
     groupId?: string | null;
@@ -23,6 +50,8 @@ export class EventsService {
     title: string;
     description?: string | null;
     posterImageUrl?: string | null;
+    featured?: boolean;
+    meetingUrl?: string | null;
     eventMode?: any;
     locationName?: string | null;
     startsAt: Date;
@@ -30,6 +59,9 @@ export class EventsService {
     attendanceMode?: any;
     createdByUserId?: string | null;
   }) {
+    this.validateTimes(data.startsAt,data.endsAt);
+    await this.validateTarget(data.templeId,data.groupId);
+    if (!data.title.trim()) throw new BadRequestException('Title is required');
     let treeId: string | null = null;
 
     if (data.createdByUserId) {
@@ -41,6 +73,7 @@ export class EventsService {
         throw new NotFoundException('Creator user not found');
       }
 
+      if (!creator.isActive || creator.role==='DEVOTEE') throw new ForbiddenException('Active leader required');
       treeId = creator.treeId ?? null;
     }
 
@@ -49,9 +82,11 @@ export class EventsService {
         templeId: data.templeId,
         groupId: data.groupId ?? null,
         category: data.category,
-        title: data.title,
+        title: data.title.trim(),
         description: data.description ?? null,
         posterImageUrl: data.posterImageUrl ?? null,
+        featured: data.featured === true,
+        meetingUrl: this.meetingLink(data.meetingUrl),
         eventMode: data.eventMode ?? 'offline',
         locationName: data.locationName ?? null,
         startsAt: data.startsAt,
@@ -63,7 +98,7 @@ export class EventsService {
       include: {
         temple: true,
         group: true,
-        createdByUser: true,
+        createdByUser: {select:{id:true,fullName:true}},
         tree: true,
       },
     });
@@ -98,12 +133,15 @@ export class EventsService {
         throw new BadRequestException('Use valid non-overlapping future dates within one year');
       }
     }
+    const seriesId=randomUUID();
+    const meetingUrl=this.meetingLink(dto.meetingUrl);
     const rows: Prisma.EventCreateManyInput[] = dates.map(d=>({
       templeId:dto.templeId,groupId:dto.groupId??null,category:dto.category,
       title,description:dto.description??null,posterImageUrl:dto.posterImageUrl??null,
       eventMode:dto.eventMode??'offline',locationName:dto.locationName??null,
       attendanceMode:dto.attendanceMode??'qr',createdByUserId:viewerUserId,
       treeId:creator.treeId??null,startsAt:d.startsAt,endsAt:d.endsAt,
+      seriesId,featured:dto.featured===true,meetingUrl,
     }));
     // Serialize duplicate checks for the same temple/group/title and write as one transaction.
     return this.prisma.$transaction(async tx=>{
@@ -114,11 +152,12 @@ export class EventsService {
         startsAt:{in:dates.map(d=>d.startsAt)},
       },select:{id:true}});
       if(existing)throw new BadRequestException('An occurrence already exists; no new events created');
-      return tx.event.createMany({data:rows});
+      const result=await tx.event.createMany({data:rows});
+      return {...result,seriesId};
     });
   }
 
-  async findAllScoped(viewerUserId: string) {
+  private async readableWhere(viewerUserId: string) {
     const { accessibleUserIds, currentUser } =
       await this.accessScopeService.getReadableScope(viewerUserId);
 
@@ -149,15 +188,53 @@ export class EventsService {
       where.OR=clauses;
     }
 
-    return this.prisma.event.findMany({
+    return {where,currentUser,accessibleUserIds};
+  }
+
+  async findAllScoped(viewerUserId: string) {
+    const {where,currentUser,accessibleUserIds}=await this.readableWhere(viewerUserId);
+    const events=await this.prisma.event.findMany({
       where,
       orderBy: { startsAt: 'asc' },
       include: {
         temple: true,
         group: true,
         createdByUser: {select:{id:true,fullName:true}},
+        registrations:{where:{userId:viewerUserId},select:{status:true}},
+        _count:{select:{registrations:true}},
       },
     });
+    return events.map(({registrations,_count,...event})=>({
+      ...event,
+      rsvpStatus:registrations[0]?.status??null,
+      registrationCount:currentUser.role==='SUPER_ADMIN'||event.createdByUserId===viewerUserId||
+        (currentUser.role!=='DEVOTEE'&&accessibleUserIds!==null&&event.createdByUserId!==null&&accessibleUserIds.includes(event.createdByUserId))
+        ?_count.registrations:undefined,
+    }));
+  }
+
+  async setRsvp(eventId:string, viewerUserId:string, status:'going'|'interested'|'none'){
+    const {where}=await this.readableWhere(viewerUserId);
+    const event=await this.prisma.event.findFirst({where:{AND:[where,{id:eventId}]},select:{id:true,endsAt:true}});
+    if(!event)throw new NotFoundException('Event not available');
+    if(status==='none'){
+      await this.prisma.eventRegistration.deleteMany({where:{eventId,userId:viewerUserId}});
+      return {rsvpStatus:null};
+    }
+    if(event.endsAt<=new Date())throw new BadRequestException('This programme has ended');
+    if(status!=='going'&&status!=='interested')throw new BadRequestException('Invalid RSVP status');
+    const row=await this.prisma.eventRegistration.upsert({
+      where:{eventId_userId:{eventId,userId:viewerUserId}},
+      create:{eventId,userId:viewerUserId,status},update:{status},
+      select:{status:true},
+    });
+    return {rsvpStatus:row.status};
+  }
+
+  async cancelSeries(seriesId:string,viewerUserId:string){
+    const user=await this.accessScopeService.getUserOrThrow(viewerUserId);
+    if(!user.isActive||user.role!=='SUPER_ADMIN')throw new ForbiddenException('Active super administrator required');
+    return this.prisma.event.updateMany({where:{seriesId,isActive:true,startsAt:{gt:new Date()}},data:{isActive:false}});
   }
 
   async update(
@@ -170,6 +247,8 @@ export class EventsService {
       title?: string;
       description?: string | null;
       posterImageUrl?: string | null;
+      featured?: boolean;
+      meetingUrl?: string | null;
       eventMode?: any;
       locationName?: string | null;
       startsAt?: Date;
@@ -181,6 +260,7 @@ export class EventsService {
     const { accessibleUserIds, currentUser } =
       await this.accessScopeService.getScopedUserIdsAndTree(viewerUserId);
 
+    if(!currentUser.isActive||currentUser.role==='DEVOTEE')throw new ForbiddenException('Active leader required');
     const event = await this.prisma.event.findUnique({
       where: { id: eventId },
     });
@@ -206,19 +286,26 @@ export class EventsService {
       }
     }
 
+    this.validateTimes(data.startsAt??event.startsAt,data.endsAt??event.endsAt);
+    if(data.title!==undefined&&!data.title.trim())throw new BadRequestException('Title is required');
+    if(data.templeId!==undefined||data.groupId!==undefined){
+      await this.validateTarget(data.templeId??event.templeId,data.groupId!==undefined?data.groupId:event.groupId);
+    }
     return this.prisma.event.update({
       where: { id: eventId },
       data: {
         templeId: data.templeId ?? event.templeId,
         groupId: data.groupId !== undefined ? data.groupId : event.groupId,
         category: data.category ?? event.category,
-        title: data.title ?? event.title,
+        title: data.title?.trim() ?? event.title,
         description:
           data.description !== undefined ? data.description : event.description,
         posterImageUrl:
           data.posterImageUrl !== undefined
             ? data.posterImageUrl
             : event.posterImageUrl,
+        featured: data.featured ?? event.featured,
+        meetingUrl: data.meetingUrl !== undefined ? this.meetingLink(data.meetingUrl) : event.meetingUrl,
         eventMode: data.eventMode ?? event.eventMode,
         locationName:
           data.locationName !== undefined
