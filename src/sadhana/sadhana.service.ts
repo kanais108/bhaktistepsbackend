@@ -108,7 +108,14 @@ export class SadhanaService {
     for(const key of ['homeArati','preaching','mentorMeeting','festivalFeast','morning430','morning700','humilityService'] as const)
       if(dto[key]!=null&&typeof dto[key]!=='boolean')throw new BadRequestException('Invalid '+key);
     if(dto.serviceCategory!=null&&(!['Temple service','Preaching','Book distribution','Deity service','Congregational service','Other service'].includes(dto.serviceCategory)))throw new BadRequestException('Invalid service category');
-    for(const time of [dto.sleptAt,dto.wokeUpAt]) if(time!=null&&!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(time))throw new BadRequestException('Use HH:mm time');
+    for (const [label, time] of [
+      ['Sleep time', dto.sleptAt],
+      ['Wake-up time', dto.wokeUpAt],
+    ] as const) {
+      if (time != null && (time.length !== 5 || !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time))) {
+        throw new BadRequestException(label + ': use HH:mm time (24-hour format)');
+      }
+    }
   }
 
   async libraryMinutes(userId:string,day:string) {

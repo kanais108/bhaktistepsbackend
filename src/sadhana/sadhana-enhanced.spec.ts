@@ -23,4 +23,29 @@ describe('Enhanced Sadhana',()=>{
   await expect(service.update('entry',{...base,entryDate:'2026-01-02'})).rejects.toBeInstanceOf(BadRequestException);
   expect(db.sadhana.update).not.toHaveBeenCalled();
  });
+ it.each([
+  ['05:00', '22:30'],
+  ['00:00', '23:59'],
+  ['12:05', '13:09'],
+ ])('accepts clock picker values %s and %s on create and update',async(wokeUpAt,sleptAt)=>{
+  const {service,db}=setup();
+  await service.create({...base,wokeUpAt,sleptAt});
+  expect(db.sadhana.create).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({wokeUpAt,sleptAt})}));
+  await service.update('entry',{...base,wokeUpAt,sleptAt});
+  expect(db.sadhana.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({wokeUpAt,sleptAt})}));
+ });
+ it('allows both optional clock fields to be absent or explicitly cleared',async()=>{
+  const {service,db}=setup();
+  await service.create(base);
+  await service.update('entry',{...base,wokeUpAt:null as any,sleptAt:null as any});
+  expect(db.sadhana.create).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({wokeUpAt:null,sleptAt:null})}));
+  expect(db.sadhana.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({wokeUpAt:null,sleptAt:null})}));
+ });
+ it.each(['24:00','06:60','5:00','05:0','05:00:00','5:00 AM','05:00\n',''])('rejects invalid time %j for each field with its label',async(time)=>{
+  const {service,db}=setup();
+  await expect(service.create({...base,wokeUpAt:time})).rejects.toThrow('Wake-up time: use HH:mm time (24-hour format)');
+  await expect(service.update('entry',{...base,sleptAt:time})).rejects.toThrow('Sleep time: use HH:mm time (24-hour format)');
+  expect(db.sadhana.create).not.toHaveBeenCalled();
+  expect(db.sadhana.update).not.toHaveBeenCalled();
+ });
 });
