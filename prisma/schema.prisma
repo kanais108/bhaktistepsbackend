@@ -543,6 +543,7 @@ model LeadershipPreference {
 
 model LeadershipZoomRecord {
   reportId String @map("report_id") @db.VarChar(24)
+  participantIndex Int @map("participant_index")
   memberId String @map("member_id") @db.Uuid
   importedBy String @map("imported_by") @db.Uuid
   sessionDay DateTime @map("session_day") @db.Date
@@ -552,6 +553,7 @@ model LeadershipZoomRecord {
   member User @relation("ZoomMember", fields: [memberId], references: [id], onDelete: Cascade)
   importer User @relation("ZoomImporter", fields: [importedBy], references: [id], onDelete: Cascade)
   @@id([reportId, memberId])
+  @@unique([reportId, participantIndex])
   @@index([memberId, sessionDay])
   @@map("leadership_zoom_records")
 }

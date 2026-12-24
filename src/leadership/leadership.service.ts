@@ -1,7 +1,8 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import * as firebase from 'firebase-admin';
 import * as ExcelJS from 'exceljs';
+import { Resend } from 'resend';
 import { PrismaService } from '../prisma/prisma.service';
 import { leadershipOverview } from '../sadhana/leadership-overview';
 import { activeActor, careScope, checkedRecipients, uuid } from './leadership-access';
@@ -76,7 +77,7 @@ export class LeadershipService {
   const allowed=await careScope(this.db,id);
   const recipients=checkedRecipients(body?.memberIds,allowed);
   const title=validText(body.title,100),message=validText(body.body,600);
-  if(!/^[a-f0-9]{32}$/.test(body.requestId??''))throw new BadRequestException('Invalid request identifier');
+  if(typeof body.requestId!=='string'||!/^[a-f0-9]{32}$/.test(body.requestId))throw new BadRequestException('Invalid request identifier');
   // No implicit audience. One request ID per confirmed send, persisted before push.
   const key={ownerId_requestId:{ownerId:id,requestId:body.requestId as string}};
   let created;
@@ -115,12 +116,26 @@ export class LeadershipService {
   const report=verifyZoomExport(body);
   const matches=checkedMapping(body.matches,report.participants.length);
   checkedRecipients(matches.map(m=>m.memberId),allowed);
-  const result=await this.db.leadershipZoomRecord.createMany({data:matches.map(m=>({reportId:report.reportId,memberId:m.memberId,importedBy:id,sessionDay:report.sessionDay,timezone:report.timezone,minutes:report.participants[m.index].minutes})),skipDuplicates:true});
+  const result=await this.db.leadershipZoomRecord.createMany({data:matches.map(m=>({reportId:report.reportId,participantIndex:m.index,memberId:m.memberId,importedBy:id,sessionDay:report.sessionDay,timezone:report.timezone,minutes:report.participants[m.index].minutes})),skipDuplicates:true});
   return {imported:result.count,duplicates:matches.length-result.count};
  }
  async zoom(id:string){
   const allowed=await careScope(this.db,id);
   return this.db.leadershipZoomRecord.findMany({where:{memberId:{in:allowed}},select:{reportId:true,memberId:true,sessionDay:true,timezone:true,minutes:true,member:{select:selectMember}},orderBy:[{sessionDay:'desc'},{memberId:'asc'}],take:500});
+ }
+ async emailReport(id:string,day:unknown,days:unknown){
+  const actor=await activeActor(this.db,id);
+  const account=await this.db.user.findUnique({where:{id:actor.id},select:{email:true}});
+  const from=process.env.RESEND_FROM_EMAIL,key=process.env.RESEND_API_KEY;
+  if(!from||!key||!account?.email)throw new ServiceUnavailableException('Report email is not configured');
+  const buffer=await this.report(id,day,days);
+  const result=await new Resend(key).emails.send({
+    from,to:account.email,subject:'Bhakti Steps Leadership Report',
+    text:'Hare Krishna! Your requested confidential leadership report is attached. Please handle member information responsibly.',
+    attachments:[{filename:'leadership-report.xlsx',content:buffer}],
+  });
+  if(result.error)throw new ServiceUnavailableException('Report email was not accepted');
+  return {success:true};
  }
  async report(id:string,day:unknown,days:unknown){
   const overview=await leadershipOverview(this.db,id,day,days);

@@ -25,6 +25,8 @@ export class LeadershipController {
  @Get('zoom') @Header('Cache-Control','no-store')
  zoom(@Req() req:ActorRequest){return this.service.zoom(req.user.userId);}
  @Post('zoom/import') importZoom(@Req() req:ActorRequest,@Body() body:any){return this.service.importZoom(req.user.userId,body);}
+ @Post('report/email')
+ emailReport(@Req() req:ActorRequest,@Body() body:any){return this.service.emailReport(req.user.userId,body?.day,body?.days);}
  @Get('report') @Header('Cache-Control','no-store')
  async report(@Req() req:ActorRequest,@Query('day') day:string,@Query('days') days:string,@Res() response:Response){
   const buffer=await this.service.report(req.user.userId,day,days??'7');

@@ -29,10 +29,10 @@ CREATE TABLE public.leadership_preferences (
  push_enabled boolean NOT NULL DEFAULT false
 );
 CREATE TABLE public.leadership_zoom_records (
- report_id varchar(24) NOT NULL, member_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+ report_id varchar(24) NOT NULL, participant_index integer NOT NULL CHECK(participant_index BETWEEN 0 AND 499), member_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
  imported_by uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
  session_day date NOT NULL, timezone varchar(100) NOT NULL, minutes integer NOT NULL CHECK(minutes BETWEEN 0 AND 1440),
- created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(report_id,member_id)
+ created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(report_id,member_id), UNIQUE(report_id,participant_index)
 );
 CREATE INDEX ON public.leadership_zoom_records(member_id,session_day);
 -- API access is exclusively through the authenticated NestJS service.
