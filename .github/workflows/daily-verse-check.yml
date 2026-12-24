@@ -1,0 +1,28 @@
+name: Daily verse backend validation
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/public/**'
+      - 'prisma/**'
+      - 'package*.json'
+      - '.github/workflows/daily-verse-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    env:
+      # Prisma generate requires a valid URL shape but does not connect.
+      # The tested PublicModule is isolated from databases and credentials.
+      DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test -- --runInBand daily-verse.catalog.spec.ts
