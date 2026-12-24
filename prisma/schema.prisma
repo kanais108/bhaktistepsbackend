@@ -94,6 +94,14 @@ model User {
   libraryProgress LibraryProgress[]
   libraryReading LibraryReading[]
 
+  careTasksOwned LeadershipCareTask[] @relation("CareOwner")
+  careTasksReceived LeadershipCareTask[] @relation("CareMember")
+  leadershipAnnouncements LeadershipAnnouncement[]
+  leadershipInbox LeadershipInboxItem[]
+  leadershipPreference LeadershipPreference?
+  zoomJapaRecords LeadershipZoomRecord[] @relation("ZoomMember")
+  zoomJapaImports LeadershipZoomRecord[] @relation("ZoomImporter")
+
   @@map("users")
   libraryReadingTicks LibraryReadingTick[]
 
@@ -482,4 +490,68 @@ model EventRegistration {
   @@id([eventId,userId])
   @@index([userId])
   @@map("event_registrations")
+}
+
+model LeadershipCareTask {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId String @map("owner_id") @db.Uuid
+  memberId String @map("member_id") @db.Uuid
+  category String @db.VarChar(40)
+  dueAt DateTime @map("due_at") @db.Timestamptz(6)
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  owner User @relation("CareOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  member User @relation("CareMember", fields: [memberId], references: [id], onDelete: Cascade)
+  @@index([ownerId, dueAt])
+  @@map("leadership_care_tasks")
+}
+
+model LeadershipAnnouncement {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId String @map("owner_id") @db.Uuid
+  requestId String @map("request_id") @db.VarChar(32)
+  title String @db.VarChar(100)
+  body String @db.VarChar(600)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  pushSent Int @default(0) @map("push_sent")
+  pushFailed Int @default(0) @map("push_failed")
+  pushStatus String @default("pending") @map("push_status") @db.VarChar(30)
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  recipients LeadershipInboxItem[]
+  @@unique([ownerId, requestId])
+  @@index([ownerId, createdAt])
+  @@map("leadership_announcements")
+}
+
+model LeadershipInboxItem {
+  announcementId String @map("announcement_id") @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  readAt DateTime? @map("read_at") @db.Timestamptz(6)
+  announcement LeadershipAnnouncement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([announcementId, userId])
+  @@index([userId, readAt])
+  @@map("leadership_inbox_items")
+}
+
+model LeadershipPreference {
+  userId String @id @map("user_id") @db.Uuid
+  pushEnabled Boolean @default(false) @map("push_enabled")
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@map("leadership_preferences")
+}
+
+model LeadershipZoomRecord {
+  reportId String @map("report_id") @db.VarChar(24)
+  memberId String @map("member_id") @db.Uuid
+  importedBy String @map("imported_by") @db.Uuid
+  sessionDay DateTime @map("session_day") @db.Date
+  timezone String @db.VarChar(100)
+  minutes Int
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  member User @relation("ZoomMember", fields: [memberId], references: [id], onDelete: Cascade)
+  importer User @relation("ZoomImporter", fields: [importedBy], references: [id], onDelete: Cascade)
+  @@id([reportId, memberId])
+  @@index([memberId, sessionDay])
+  @@map("leadership_zoom_records")
 }
