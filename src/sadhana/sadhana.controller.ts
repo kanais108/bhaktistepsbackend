@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   ForbiddenException,
   Req,
   UseGuards,
@@ -210,6 +211,12 @@ export class SadhanaController {
       toDate: body.toDate,
       recipientEmail: body.email!,
     });
+  }
+
+  @Get('leadership/overview')
+  @Header('Cache-Control', 'no-store')
+  getLeadershipOverview(@Req() req: AuthenticatedRequest, @Query('day') day: string, @Query('days') days = '7') {
+    return this.sadhanaService.getLeadershipOverview(req.user.userId, day, days);
   }
 
   @UseGuards(JwtAuthGuard)
