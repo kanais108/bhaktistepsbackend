@@ -1,6 +1,9 @@
 import { DAILY_VERSE_CATALOG, dailyVerseForDate } from './daily-verse.catalog';
 import { DailyVerseController } from './daily-verse.controller';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { PublicModule } from './public.module';
 
 describe('daily verse catalogue', () => {
   it('rotates all 16 existing references and maps them to the official edition', () => {
@@ -34,5 +37,28 @@ describe('daily verse catalogue', () => {
       expect(() => dailyVerseForDate(invalid)).toThrow(RangeError);
     }
     expect(() => new DailyVerseController().today('2026-02-30')).toThrow(BadRequestException);
+  });
+});
+
+
+describe('daily verse public HTTP endpoint', () => {
+  let app: INestApplication;
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [PublicModule] }).compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+  });
+  afterAll(async () => {
+    await app?.close();
+  });
+  it('returns the exact source URL and no summary, without credentials', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/daily-verse?day=2026-01-05')
+      .expect(200)
+      .expect('Cache-Control', 'no-store');
+    expect(response.body).toEqual(dailyVerseForDate('2026-01-05'));
+  });
+  it('returns HTTP 400 for an invalid date', async () => {
+    await request(app.getHttpServer()).get('/daily-verse?day=2026-02-30').expect(400);
   });
 });
