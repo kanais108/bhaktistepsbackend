@@ -16,6 +16,7 @@ import { checkedInt, dateKey } from '../library/library.service';
 import { catalogue } from '../library/catalogue';
 import { devotionalMemberIds } from '../authz/devotional-member-scope';
 import { appendMonthlyTracker } from './monthly-tracker';
+import { leadershipOverview } from './leadership-overview';
 
 type SadhanaReportScope = 'me' | 'members';
 
@@ -208,6 +209,10 @@ export class SadhanaService {
       orderBy: { entryDate: 'desc' },
       take: 30,
     }));
+  }
+
+  async getLeadershipOverview(actorId: string, day: unknown, days: unknown) {
+    return leadershipOverview(this.prisma, actorId, day, days);
   }
 
   async getMemberSadhanaHistory(input: MemberSadhanaHistoryInput) {
