@@ -49,7 +49,7 @@ export function checklistPdf(data:ExportData){
  const pages:string[]=[];let cmds:string[]=[];let y=770;
  const draw=(line:string,bold=false,size=10)=>{cmds.push('BT /'+(bold?'F2':'F1')+' '+size+' Tf 42 '+y+' Td '+pdfString(line)+' Tj ET');y-=size+5;};
  const endPage=()=>{cmds.push('BT /F1 9 Tf 42 28 Td '+pdfString('Confidential • page '+(pages.length+1))+' Tj ET');pages.push(cmds.join('\n'));cmds=[];y=770;};
- const text=(value:string,bold=false,size=10)=>{for(const line of wrap(value,bold?76:90)){if(y<50)endPage();draw(line,bold,size);}};
+ const text=(value:string,bold=false,size=10)=>{for(const line of wrap(value,Math.max(24,Math.floor(500/size)))){if(y<50)endPage();draw(line,bold,size);}};
  text(data.title,true,17);text('Member: '+data.memberName,true,11);text('Last saved (UTC): '+data.updatedAt);y-=10;
  let section='';
  for(const item of data.items){

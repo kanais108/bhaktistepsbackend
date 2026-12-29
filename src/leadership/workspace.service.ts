@@ -188,7 +188,10 @@ export class WorkspaceService {
  async pendingSadhana(id:string,day:unknown,groupId?:string){
   await this.leader(id);
   const date=dateKey(day);
-  if(Math.abs(date.getTime()-Date.now())>2*86400000)throw new BadRequestException('Choose today’s civil date');
+  const now=Date.now();
+  const earliest=new Date(now-14*3600000).toISOString().slice(0,10),latest=new Date(now+14*3600000).toISOString().slice(0,10);
+  const key=date.toISOString().slice(0,10);
+  if(key<earliest||key>latest)throw new BadRequestException('Choose today’s civil date');
   const allowed=await careScope(this.db,id);
   if(groupId&&!uuid(groupId))throw new BadRequestException('Invalid group');
   const users=await this.db.user.findMany({where:{id:{in:allowed},isActive:true,role:'DEVOTEE',
