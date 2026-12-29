@@ -26,12 +26,31 @@ export class WorkspaceService {
   if(actor.role!=='CIRCLE_LEADER')throw new ForbiddenException('Circle Leader only');
   return actor;
  }
- private async ownBatch(id:string,batchId:string){
-  if(!uuid(batchId))throw new BadRequestException('Select a Bhakti Steps batch');
+ // Checklist completion is deliberately narrower than global Circle Leader read access.
+ // Share the exact same scope between batch discovery and all record operations.
+ private async moduleBatchScope(id:string):Promise<Prisma.ProgramBatchWhereInput>{
   const actor=await this.leader(id);
-  if(actor.role!=='SERVANT_LEADER')throw new ForbiddenException('Assigned facilitator only');
-  const batch=await this.db.programBatch.findFirst({where:{id:batchId,leaderId:id,isActive:true,program:steps},select:{id:true}});
-  if(!batch)throw new ForbiddenException('Batch is not assigned to you');
+  if(!teamRoles.includes(actor.role))throw new ForbiddenException('Facilitator, Sector or Circle Leader required');
+  const base:Prisma.ProgramBatchWhereInput={isActive:true,program:steps};
+  if(actor.role==='SERVANT_LEADER'||!actor.treeId)return {...base,leaderId:id};
+  const direct:Prisma.UserWhereInput={
+   isActive:true,treeId:actor.treeId,reportsToUserId:id,
+   role:{in:actor.role==='CIRCLE_LEADER'?['SECTOR_LEADER','SERVANT_LEADER']:['SERVANT_LEADER']},
+  };
+  const branches:Prisma.ProgramBatchWhereInput[]=[{leaderId:id},{leader:{is:direct}}];
+  if(actor.role==='CIRCLE_LEADER'){
+   branches.push({leader:{is:{isActive:true,treeId:actor.treeId,role:'SERVANT_LEADER',
+    reportsTo:{is:{isActive:true,treeId:actor.treeId,role:'SECTOR_LEADER',reportsToUserId:id}},
+   }}});
+  }
+  // Own assignments are explicit; supervised assignments must not have a conflicting batch tree.
+  return {...base,OR:[branches[0],{AND:[{OR:[{treeId:actor.treeId},{treeId:null}]},{OR:branches.slice(1)}]}]};
+ }
+ private async authorisedModuleBatch(id:string,batchId:string){
+  if(!uuid(batchId))throw new BadRequestException('Select a Bhakti Steps batch');
+  const where=await this.moduleBatchScope(id);
+  const batch=await this.db.programBatch.findFirst({where:{...where,id:batchId},select:{id:true}});
+  if(!batch)throw new ForbiddenException('Batch is outside your assigned leadership scope');
   return batch;
  }
  async directory(id:string){
@@ -51,9 +70,8 @@ export class WorkspaceService {
   return {members,groups:[...groups.values()].sort((a,b)=>a.name.localeCompare(b.name))};
  }
  async batches(id:string){
-  const actor=await this.leader(id);
-  if(actor.role!=='SERVANT_LEADER')throw new ForbiddenException('Assigned facilitator only');
-  return this.db.programBatch.findMany({where:{leaderId:id,isActive:true,program:steps},select:{id:true,name:true,group:{select:nameFieldsForGroup},members:{where:{isActive:true,user:{isActive:true,role:'DEVOTEE'}},select:{user:{select:nameFields}}}},orderBy:{name:'asc'}});
+  const where=await this.moduleBatchScope(id);
+  return this.db.programBatch.findMany({where,select:{id:true,name:true,leader:{select:nameFields},group:{select:nameFieldsForGroup},members:{where:{isActive:true,user:{isActive:true,role:'DEVOTEE'}},select:{user:{select:nameFields}}}},orderBy:[{name:'asc'},{id:'asc'}]});
  }
  async initiationMembers(id:string){
   await this.circle(id);const allowed=await careScope(this.db,id);
@@ -62,7 +80,7 @@ export class WorkspaceService {
  async templates(id:string,kind:string){
   if(kind==='initiation')await this.circle(id);
   else if(kind==='module'){
-   const actor=await this.leader(id);if(!['SERVANT_LEADER','SUPER_ADMIN'].includes(actor.role))throw new ForbiddenException('Module templates require facilitator or template administrator');
+   await this.leader(id);
   }else throw new BadRequestException('Invalid checklist type');
   return this.db.leadershipChecklistTemplate.findMany({where:{kind,isActive:true},select:{id:true,title:true,revision:true,items:true},orderBy:{title:'asc'}});
  }
@@ -91,7 +109,7 @@ export class WorkspaceService {
   if(t.kind==='initiation'){await this.circle(id);checkedRecipients([memberId],await careScope(this.db,id));}
   else if(t.kind==='module'){
    if(!batchId)throw new BadRequestException('Choose a batch');
-   await this.ownBatch(id,batchId);
+   await this.authorisedModuleBatch(id,batchId);
    const member=await this.db.programMember.findFirst({where:{batchId,userId:memberId,isActive:true,user:{role:'DEVOTEE',isActive:true}},select:{id:true}});
    if(!member)throw new ForbiddenException('Member is not assigned to this batch');
    scopeKey=batchId;
