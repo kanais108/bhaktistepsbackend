@@ -102,6 +102,11 @@ model User {
   zoomJapaRecords LeadershipZoomRecord[] @relation("ZoomMember")
   zoomJapaImports LeadershipZoomRecord[] @relation("ZoomImporter")
 
+  checklistRecords LeadershipChecklistRecord[] @relation("ChecklistMember")
+  checklistEdits LeadershipChecklistRecord[] @relation("ChecklistEditor")
+  teamMeetings LeadershipTeamMeeting[] @relation("TeamMeetingOwner")
+  teamInvites LeadershipTeamAttendee[]
+
   @@map("users")
   libraryReadingTicks LibraryReadingTick[]
 
@@ -556,4 +561,63 @@ model LeadershipZoomRecord {
   @@unique([reportId, participantIndex])
   @@index([memberId, sessionDay])
   @@map("leadership_zoom_records")
+}
+
+model LeadershipChecklistTemplate {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  kind String @db.VarChar(20)
+  title String @db.VarChar(150)
+  items Json
+  revision Int @default(1)
+  isActive Boolean @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  records LeadershipChecklistRecord[]
+  @@index([kind,isActive])
+  @@map("leadership_checklist_templates")
+}
+
+model LeadershipChecklistRecord {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  templateId String @map("template_id") @db.Uuid
+  memberId String @map("member_id") @db.Uuid
+  scopeKey String @map("scope_key") @db.VarChar(36)
+  updatedBy String? @map("updated_by") @db.Uuid
+  answers Json
+  itemsSnapshot Json @map("items_snapshot")
+  templateRevision Int @map("template_revision")
+  revision Int @default(1)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  template LeadershipChecklistTemplate @relation(fields:[templateId],references:[id],onDelete:Restrict)
+  member User @relation("ChecklistMember",fields:[memberId],references:[id],onDelete:Cascade)
+  editor User? @relation("ChecklistEditor",fields:[updatedBy],references:[id],onDelete:SetNull)
+  @@unique([templateId,memberId,scopeKey])
+  @@index([memberId])
+  @@map("leadership_checklist_records")
+}
+
+model LeadershipTeamMeeting {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId String @map("owner_id") @db.Uuid
+  title String @db.VarChar(150)
+  scheduledAt DateTime @map("scheduled_at") @db.Timestamptz(6)
+  agenda String @db.VarChar(2000)
+  minutes String? @db.VarChar(4000)
+  actions String? @db.VarChar(4000)
+  status String @default("scheduled") @db.VarChar(20)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  owner User @relation("TeamMeetingOwner",fields:[ownerId],references:[id],onDelete:Cascade)
+  attendees LeadershipTeamAttendee[]
+  @@index([ownerId,scheduledAt])
+  @@map("leadership_team_meetings")
+}
+
+model LeadershipTeamAttendee {
+  meetingId String @map("meeting_id") @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  attendance String? @db.VarChar(20)
+  meeting LeadershipTeamMeeting @relation(fields:[meetingId],references:[id],onDelete:Cascade)
+  user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+  @@id([meetingId,userId])
+  @@index([userId])
+  @@map("leadership_team_attendees")
 }
