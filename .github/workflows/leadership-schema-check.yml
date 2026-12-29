@@ -1,0 +1,32 @@
+name: Leadership database validation
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'database/leadership_phase2_5*.sql'
+      - 'prisma/schema.prisma'
+      - '.github/workflows/leadership-schema-check.yml'
+permissions:
+  contents: read
+jobs:
+  schema:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: leadership_fixture
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify additive SQL, RLS, grants and constraints on synthetic database
+        run: |
+          docker exec -i ${{ job.services.postgres.id }} psql -U postgres -d leadership_fixture -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE anon;
+          CREATE ROLE authenticated;
+          CREATE TABLE public.users(id uuid PRIMARY KEY);
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO anon,authenticated;
+          SQL
+          docker exec -i ${{ job.services.postgres.id }} psql -U postgres -d leadership_fixture -v ON_ERROR_STOP=1 < database/leadership_phase2_5.sql
+          docker exec -i ${{ job.services.postgres.id }} psql -U postgres -d leadership_fixture -v ON_ERROR_STOP=1 < database/leadership_phase2_5_test.sql

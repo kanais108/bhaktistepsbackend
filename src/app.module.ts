@@ -21,6 +21,7 @@ import { ProgramAdminModule } from './program-admin/program-admin.module';
 import { BookDistributionModule } from './book-distribution/book-distribution.module';
 
 import { LibraryModule } from './library/library.module';
+import { LeadershipModule } from './leadership/leadership.module';
 
 @Module({
   imports: [
@@ -44,6 +45,7 @@ import { LibraryModule } from './library/library.module';
     ProgramAdminModule,
     BookDistributionModule,
     LibraryModule,
+    LeadershipModule,
   ],
   controllers: [],
   providers: [],
